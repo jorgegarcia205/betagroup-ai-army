@@ -1,0 +1,16 @@
+{
+  "tema": "Reunión aclaratoria del proceso EJ-CM-014-2026 (interventoría) con la Entidad de Ejemplo — DATOS FICTICIOS",
+  "rol": "abogado_contratacion",
+  "objetivo": "Aclarar plazos, garantías y experiencia exigida antes de presentar oferta",
+  "fuentes": ["memoria_demo"],
+  "documentos": "",
+  "puntos_a_vigilar": [
+    "Cronograma: plazo de observaciones y de presentación de ofertas",
+    "Garantía de seriedad de la oferta",
+    "Experiencia habilitante y códigos UNSPSC",
+    "Compromisos verbales que deben quedar en adenda"
+  ],
+  "participantes": ["Jorge (BetaGroup)", "Laura Méndez (Entidad)", "Carlos Ruiz (Entidad)"],
+  "propietario": "Jorge",
+  "limite_documentos_clave": 200000
+}

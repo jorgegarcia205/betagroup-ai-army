@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+# Copiloto: datos de reuniones nunca al repo
+reuniones/
+sesion*.json

@@ -1,0 +1,29 @@
+{
+  "memoria_beta": {
+    "tipo": "carpeta",
+    "ruta": "memoria_local/beta",
+    "descripcion": "Memoria de BetaGroup: actas pasadas, experiencia acreditable, lecciones aprendidas, notas de clientes"
+  },
+  "normativa": {
+    "tipo": "carpeta",
+    "ruta": "memoria_local/normativa",
+    "descripcion": "Textos oficiales de contratación pública (Ley 80/1993, Ley 1150/2007, Decreto 1082/2015, Ley 1474/2011, Ley 9/2017 España)"
+  },
+  "secop": {
+    "tipo": "secop",
+    "descripcion": "Contratos públicos de Colombia en SECOP II (datos abiertos, en vivo)"
+  },
+  "talento": {
+    "tipo": "supabase",
+    "tabla": "candidatos",
+    "columnas_busqueda": ["profesion", "resumen"],
+    "columnas_mostrar": ["id", "profesion", "anios_experiencia", "resumen"],
+    "columna_id": "id",
+    "descripcion": "Base de talento de BetaGroup (DATOS PERSONALES: conectar sólo en reuniones internas). Ajustar tabla/columnas al esquema real."
+  },
+  "memoria_demo": {
+    "tipo": "carpeta",
+    "ruta": "ejemplos/memoria_beta",
+    "descripcion": "Memoria FICTICIA para la demo"
+  }
+}
