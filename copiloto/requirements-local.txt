@@ -1,0 +1,7 @@
+# Modo local: el copiloto escucha y ve desde tu PC (sin bot, sin Recall.ai)
+-r requirements.txt
+faster-whisper>=1.0   # transcripción local (sin API)
+soundcard>=0.4        # audio del sistema (loopback) y micrófono
+mss>=9.0              # capturas de pantalla
+numpy>=1.26
+pillow>=10.0

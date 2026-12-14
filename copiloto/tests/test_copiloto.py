@@ -438,3 +438,89 @@ def test_mcp_tiene_verificar_afirmacion():
 
     nombres = {t.name for t in asyncio.run(servidor_mcp.servidor.list_tools())}
     assert "verificar_afirmacion" in nombres
+
+
+# ------------------------------------------------------------ modo local ----
+def test_segmentador_corta_en_silencios():
+    import numpy as np
+
+    from copiloto.entradas.local import TASA, Segmentador
+
+    seg = Segmentador()
+    voz = (0.1 * np.sin(np.linspace(0, 3000, TASA // 2))).astype("float32")   # 0,5 s de "voz"
+    silencio = np.zeros(TASA // 2, dtype="float32")
+    assert seg.agregar(silencio) is None
+    assert seg.agregar(voz) is None and seg.agregar(voz) is None and seg.agregar(voz) is None
+    assert seg.agregar(silencio) is None                     # 0,5 s de silencio: aún no
+    frase = seg.agregar(silencio)                             # 1,0 s: se cierra la frase
+    assert frase is not None and len(frase) == 5 * (TASA // 2)
+    assert seg.agregar(voz) is None and seg.agregar(silencio) is None
+    assert seg.agregar(silencio) is None                      # ruido corto (<1 s) se descarta
+
+
+def test_filtro_de_eco_entre_canales():
+    from copiloto.entradas.local import FiltroEco
+
+    f = FiltroEco()
+    assert not f.es_eco("sistema", "El contrato no se puede ejecutar", ahora=0)
+    assert f.es_eco("microfono", "el contrato no se puede ejecutar.", ahora=3)
+    assert not f.es_eco("microfono", "el contrato no se puede ejecutar", ahora=30)
+
+
+def test_escuchar_etiqueta_quien_habla():
+    import threading
+
+    import numpy as np
+
+    from copiloto.entradas.local import TASA, FiltroEco, Segmentador, escuchar
+
+    motor = motor_negociacion()
+    detener = threading.Event()
+    voz = (0.1 * np.ones((TASA // 2, 1))).astype("float32")
+    silencio = np.zeros((TASA // 2, 1), dtype="float32")
+    secuencia = [voz, voz, voz, silencio, silencio]
+
+    class Grabadora:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def record(self, numframes):
+            if not secuencia:
+                detener.set()
+                return silencio
+            return secuencia.pop(0)
+
+    class Transcriptor:
+        def transcribir(self, audio):
+            return "Esto tocaría cambiarlo todo"
+
+    escuchar("sistema", "Contraparte", motor, Transcriptor(), FiltroEco(), detener,
+             Segmentador(), grabadora_factory=lambda canal: Grabadora())
+    assert motor.transcripcion[-1].hablante == "Contraparte"
+    assert motor.transcripcion[-1].texto == "Esto tocaría cambiarlo todo"
+
+
+def test_ojos_solo_cuando_la_pantalla_cambia():
+    import threading
+
+    from PIL import Image
+
+    from copiloto.entradas.local import mirar
+
+    llm = LLMFalso()
+    motor = motor_negociacion(llm)
+    detener = threading.Event()
+    pantallas = [Image.new("RGB", (800, 450), "white")] * 3 + [Image.new("RGB", (800, 450), "black")]
+
+    def capturar(_monitor):
+        imagen = pantallas.pop(0)
+        if not pantallas:
+            detener.set()
+        return imagen
+
+    mirar(motor, detener, cada_s=0, capturar=capturar)
+    lecturas = [i for i in motor.transcripcion if i.hablante == "Pantalla compartida"]
+    assert len(lecturas) == 2   # la primera y la que cambió; las repetidas no gastan

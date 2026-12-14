@@ -39,7 +39,7 @@ from .verificador import ESQUEMA_EVIDENCIAS, verificar_alertas
 log = logging.getLogger(__name__)
 
 TIPOS_ALERTA = ["riesgo_legal", "riesgo_financiero", "contradiccion", "brecha_tecnica",
-                "compromiso", "pregunta_sugerida", "dato", "oportunidad"]
+                "compromiso", "pregunta_sugerida", "dato", "oportunidad", "lectura_de_la_mesa"]
 
 ESQUEMA_ANALISIS = {
     "type": "object",
@@ -124,7 +124,12 @@ REGLAS = """Reglas de trabajo (siempre):
    cambiar 100 cláusulas", "la ley lo prohíbe", "eso cuesta el doble"). Sobre todo de la
    contraparte. Cópialas casi literal. No incluyas opiniones ni cortesías, ni las ya
    verificadas. Otro agente las investigará con herramientas; tú no las juzgues aquí.
-9. Cumple las instrucciones vigentes de {propietario} (abajo): mandan sobre tu criterio."""
+9. Cumple las instrucciones vigentes de {propietario} (abajo): mandan sobre tu criterio.
+10. "lectura_de_la_mesa": lee lo que NO se dice. Deduce el objetivo real de cada parte
+    (qué busca la contraparte aunque no lo diga, qué teme, dónde está flexible), detecta
+    cambios de postura y tácticas, y propón la jugada que más acerca a {propietario} a SU
+    objetivo de la sesión. Da una lectura sólo cuando aparezca o cambie algo relevante,
+    citando la frase que lo revela (la cita viene de la transcripción)."""
 
 
 @dataclass

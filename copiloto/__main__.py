@@ -4,6 +4,7 @@
     python -m copiloto fuentes
     python -m copiloto preparar "Reunión con la entidad sobre el proceso X; actúa como abogado" \
         --documentos ruta/al/proceso --salida sesion.json
+    python -m copiloto reunion --sesion sesion.json --entrada local      # escucha y ve desde tu PC
     python -m copiloto reunion --sesion sesion.json --entrada consola
     python -m copiloto reunion --sesion sesion.json --entrada archivo:transcripcion.txt
     python -m copiloto reunion --sesion sesion.json --entrada recall:https://meet.google.com/abc-defg-hij \
@@ -51,7 +52,7 @@ def cmd_preparar(a) -> None:
 
 def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: float = 0.0,
                    url_publica: str = "", puerto: int = 8787, hacer_cierre: bool = True,
-                   voz: bool = False) -> None:
+                   voz: bool = False, opciones_local: dict | None = None) -> None:
     llm = ClienteClaude()
     roles = cargar_roles()
     if sesion.rol not in roles:
@@ -72,6 +73,18 @@ def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: fl
         entradas.desde_consola(motor)
     elif entrada.startswith("archivo:"):
         entradas.desde_archivo(motor, entrada.split(":", 1)[1], velocidad)
+    elif entrada == "local":
+        from .entradas import local
+
+        print("Cargando Whisper local (la primera vez descarga el modelo)…")
+        detener = local.iniciar(motor, **(opciones_local or {}))
+        print("🎧 Escuchando el audio del PC y tu micrófono"
+              + (" · 👁️ mirando la pantalla" if (opciones_local or {}).get("pantalla", True) else "")
+              + ". Comandos abajo; /fin para terminar.\n")
+        try:
+            entradas.desde_consola(motor)
+        finally:
+            detener.set()
     elif entrada.startswith("recall:"):
         from .entradas import recall
 
@@ -93,7 +106,7 @@ def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: fl
             servidor.shutdown()
             motor.terminar()
     else:
-        sys.exit("Entrada inválida: usa consola, archivo:<ruta> o recall:<url>")
+        sys.exit("Entrada inválida: usa local, consola, archivo:<ruta> o recall:<url>")
 
     if hacer_cierre and motor.transcripcion:
         print("\nGenerando acta y misiones…")
@@ -105,8 +118,11 @@ def cmd_reunion(a) -> None:
     sesion = Sesion.cargar(a.sesion)
     sesion.instrucciones += a.instruccion or []
     directorio = Path(a.registro or f"reuniones/{datetime.now():%Y%m%d-%H%M}")
+    opciones_local = {"modelo_whisper": a.whisper, "pantalla": not a.sin_pantalla,
+                      "cada_pantalla_s": a.cada_pantalla, "monitor": a.monitor,
+                      "microfono": not a.sin_microfono, "etiqueta_otros": a.etiqueta_otros}
     correr_reunion(sesion, a.entrada, directorio, a.velocidad, a.url_publica, a.puerto,
-                   not a.sin_cierre, a.voz)
+                   not a.sin_cierre, a.voz, opciones_local)
 
 
 def cmd_revisar(a) -> None:
@@ -161,7 +177,14 @@ def main(argv: list[str] | None = None) -> None:
 
     pr = sub.add_parser("reunion", help="corre el copiloto en una reunión")
     pr.add_argument("--sesion", required=True)
-    pr.add_argument("--entrada", default="consola", help="consola | archivo:<ruta> | recall:<url>")
+    pr.add_argument("--entrada", default="consola",
+                    help="local (escucha y ve desde tu PC) | consola | archivo:<ruta> | recall:<url>")
+    pr.add_argument("--whisper", default="small", help="local: tiny|base|small|medium|large-v3")
+    pr.add_argument("--sin-pantalla", action="store_true", help="local: no mirar la pantalla")
+    pr.add_argument("--cada-pantalla", type=float, default=10.0, help="local: segundos entre capturas")
+    pr.add_argument("--monitor", type=int, default=1, help="local: qué pantalla mirar (1 = principal)")
+    pr.add_argument("--sin-microfono", action="store_true", help="local: sólo audio del sistema")
+    pr.add_argument("--etiqueta-otros", default="Contraparte", help="local: nombre para el audio del PC")
     pr.add_argument("--velocidad", type=float, default=0.0, help="archivo: 1=tiempo real, 0=sin esperas")
     pr.add_argument("--url-publica", default="", help="recall: URL pública del webhook")
     pr.add_argument("--puerto", type=int, default=8787)

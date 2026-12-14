@@ -14,7 +14,7 @@ from pathlib import Path
 
 ICONOS = {"riesgo_legal": "⚖️", "riesgo_financiero": "💰", "contradiccion": "⚠️",
           "brecha_tecnica": "🛠️", "compromiso": "📌", "pregunta_sugerida": "❓",
-          "dato": "📎", "oportunidad": "🎯"}
+          "dato": "📎", "oportunidad": "🎯", "lectura_de_la_mesa": "🧠"}
 COLOR = {"alta": "\033[1;31m", "media": "\033[1;33m", "baja": "\033[2m"}
 FIN = "\033[0m"
 

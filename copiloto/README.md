@@ -62,6 +62,44 @@ python -m copiloto preparar \
 
 ### Durante la reunión
 
+**Recomendado: modo local.** El copiloto escucha y ve desde **tu PC**: sin bot,
+sin Recall.ai y sin que nadie lo vea entrar. Sirve con Meet, Teams, Zoom o en
+una reunión presencial.
+
+```bash
+pip install -r copiloto/requirements-local.txt     # una vez
+python -m copiloto reunion --sesion sesion.json --entrada local
+```
+
+- **Oídos:** el audio del PC es lo que dicen los demás ("Contraparte") y tu
+  micrófono eres tú. Así distingue quién habló sin configurar nada. La
+  transcripción la hace **Whisper en tu PC**: sin API, sin internet y sin costo.
+  La primera vez descarga el modelo. `--whisper small` es el equilibrio; usa
+  `medium` o `large-v3` si tienes GPU.
+- **Ojos:** mira la pantalla cada 10 segundos (`--cada-pantalla`) y solo cuando
+  **cambia**, por ejemplo con una nueva diapositiva, se la pasa a Claude para
+  que la lea y la cruce con lo que se dice. `--monitor 2` mira la segunda
+  pantalla y `--sin-pantalla` la apaga.
+- **Cerebro:** Claude, por API. Es lo único que sale a internet, y le llega
+  texto e imágenes de la pantalla, nunca el audio.
+- **No participa.** Te habla solo a ti, por consola, Telegram o voz. Le puedes
+  decir en voz alta *"Copiloto, verifica eso"* y te oye por tu micrófono.
+  Mientras escucha, la consola acepta `/verifica`, `/instruccion` y los demás
+  comandos.
+- **Usa audífonos**, para que el micrófono no recoja a los demás. Si no, hay un
+  filtro que descarta las frases repetidas entre ambos canales.
+- En Windows el audio del PC se captura sin instalar nada más. En macOS se
+  necesita un dispositivo de loopback, como BlackHole.
+- Que no se vea no lo hace invisible ante la ley: **avisa que usas un
+  asistente que toma notas** (Ley 1581).
+
+El copiloto también **lee la mesa** (🧠): deduce el objetivo real de la
+contraparte aunque no lo diga, detecta cambios de postura y tácticas, y propone
+la jugada que más te acerca a **tu** objetivo de la sesión. Por ejemplo:
+"tumbar esta presentación" o "mantener el contrato".
+
+Otras entradas:
+
 ```bash
 # Opción A — sin bot (tú escribes/pegas o usas un transcriptor local):
 python -m copiloto reunion --sesion sesion.json --entrada consola
@@ -248,6 +286,11 @@ licitaciones) es implementar una clase con `buscar(consulta) -> [Fragmento]`.
   hora; hay que medirlo en el piloto con `usage` en el registro.
 
 ## Estado y próximos pasos
+
+**Hecho (v0.4):** modo local (escucha el audio del PC y tu micrófono con
+Whisper local, mira la pantalla solo cuando cambia, sin bot ni Recall.ai) y
+lectura de la mesa (objetivos no dichos y estrategia). Hay 29 pruebas sin red.
+Falta probar Whisper y la captura de audio en un PC real.
 
 **Hecho (v0.3):** verificación de afirmaciones en vivo con herramientas (rol
 "negociador"), instrucciones previas y en vivo, veredictos en el acta, en
