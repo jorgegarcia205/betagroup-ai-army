@@ -20,12 +20,9 @@ from pathlib import Path
 
 from .llm import LLM
 from .memoria import Carpeta, Memoria
-from .motor import ESQUEMA_ANALISIS
 from .roles import Rol
 from .sesion import Sesion
-from .verificador import verificar_alertas
-
-_EVIDENCIAS = ESQUEMA_ANALISIS["properties"]["alertas"]["items"]["properties"]["evidencias"]
+from .verificador import ESQUEMA_EVIDENCIAS, verificar_alertas
 
 ESQUEMA_REVISION = {
     "type": "object",
@@ -41,7 +38,7 @@ ESQUEMA_REVISION = {
                 "problema": {"type": "string"},
                 "por_que_importa": {"type": "string"},
                 "como_arreglarlo": {"type": "string"},
-                "evidencias": _EVIDENCIAS,
+                "evidencias": ESQUEMA_EVIDENCIAS,
             },
             "required": ["diapositiva", "problema", "por_que_importa", "como_arreglarlo", "evidencias"],
             "additionalProperties": False}},

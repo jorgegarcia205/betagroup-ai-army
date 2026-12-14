@@ -116,6 +116,10 @@ class Carpeta(Fuente):
                     self._fragmentos.append(Fragmento(self.nombre, ubic, trozo))
         self._indice.construir([f.texto for f in self._fragmentos])
 
+    @property
+    def fragmentos(self) -> list[Fragmento]:
+        return self._fragmentos
+
     def texto_completo(self, limite_caracteres: int) -> str:
         """Texto íntegro de la carpeta (para 'documentos clave' en caché)."""
         partes, total = [], 0

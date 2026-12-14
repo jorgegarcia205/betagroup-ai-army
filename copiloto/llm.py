@@ -33,6 +33,10 @@ class LLM(Protocol):
 
     def describir_imagen(self, *, imagen: bytes, tipo_mime: str, instruccion: str) -> str: ...
 
+    def investigar(self, *, sistema: str, contexto_estable: str, mensaje: str,
+                   herramientas: list[dict], ejecutar, esquema: dict, esfuerzo: str = "medium",
+                   limite_segundos: float = 75.0, max_pasos: int = 12) -> tuple[dict, set[str]]: ...
+
 
 class ClienteClaude:
     def __init__(self, modelo: str = MODELO):
@@ -95,3 +99,66 @@ class ClienteClaude:
         if respuesta.stop_reason == "refusal":
             raise RespuestaRechazada("imagen")
         return next((b.text for b in respuesta.content if b.type == "text"), "")
+
+    def investigar(self, *, sistema: str, contexto_estable: str, mensaje: str,
+                   herramientas: list[dict], ejecutar, esquema: dict, esfuerzo: str = "medium",
+                   limite_segundos: float = 75.0, max_pasos: int = 12) -> tuple[dict, set[str]]:
+        """Ciclo con herramientas: Claude investiga y termina con un JSON según `esquema`.
+
+        `ejecutar(nombre, entrada) -> str` corre las herramientas propias (memoria,
+        documentos, SECOP). La búsqueda web, si viene en `herramientas`, corre en los
+        servidores de Anthropic. Devuelve (veredicto, urls_web_vistas) para que el
+        verificador sólo acepte enlaces que la búsqueda realmente devolvió.
+        """
+        import time
+
+        bloques_sistema: list[dict[str, Any]] = [{"type": "text", "text": sistema}]
+        if contexto_estable:
+            bloques_sistema.append({"type": "text", "text": contexto_estable,
+                                    "cache_control": {"type": "ephemeral", "ttl": "1h"}})
+        mensajes: list[dict[str, Any]] = [{"role": "user", "content": mensaje}]
+        urls: set[str] = set()
+        contenedor = None
+        inicio = time.monotonic()
+        aviso_dado = False
+
+        for paso in range(max_pasos + 3):
+            extra = {"container": contenedor} if contenedor else {}
+            r = self.cliente.beta.messages.create(
+                model=self.modelo, max_tokens=8000, system=bloques_sistema, messages=mensajes,
+                tools=herramientas,
+                output_config={"effort": esfuerzo, "format": {"type": "json_schema", "schema": esquema}},
+                betas=[BETA_FALLBACK], fallbacks="default", **extra,
+            )
+            if getattr(r, "container", None) is not None:
+                contenedor = r.container.id
+            for b in r.content:  # enlaces que la búsqueda web devolvió de verdad
+                if b.type == "web_search_tool_result" and isinstance(b.content, list):
+                    urls.update(x.url for x in b.content if getattr(x, "url", None))
+
+            if r.stop_reason == "refusal":
+                raise RespuestaRechazada("investigación")
+            mensajes.append({"role": "assistant", "content": r.content})
+            if r.stop_reason == "pause_turn":
+                continue
+            if r.stop_reason != "tool_use":
+                texto = next((b.text for b in r.content if b.type == "text"), "")
+                return json.loads(texto), urls
+
+            resultados: list[dict[str, Any]] = []
+            for b in r.content:
+                if b.type == "tool_use":
+                    try:
+                        salida, error = ejecutar(b.name, b.input), False
+                    except Exception as exc:  # el error vuelve a Claude para que corrija
+                        salida, error = f"Error: {exc}", True
+                    resultados.append({"type": "tool_result", "tool_use_id": b.id,
+                                       "content": salida, "is_error": error})
+            if not aviso_dado and (time.monotonic() - inicio > limite_segundos or paso >= max_pasos):
+                resultados.append({"type": "text", "text": (
+                    "Se acabó el tiempo: la reunión sigue. No uses más herramientas; da ya tu "
+                    "veredicto con lo que encontraste (usa 'sin_verificar' si no alcanza).")})
+                aviso_dado = True
+            mensajes.append({"role": "user", "content": resultados})
+
+        raise RuntimeError("La investigación no terminó en el número máximo de pasos.")

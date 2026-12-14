@@ -103,6 +103,7 @@ def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: fl
 
 def cmd_reunion(a) -> None:
     sesion = Sesion.cargar(a.sesion)
+    sesion.instrucciones += a.instruccion or []
     directorio = Path(a.registro or f"reuniones/{datetime.now():%Y%m%d-%H%M}")
     correr_reunion(sesion, a.entrada, directorio, a.velocidad, a.url_publica, a.puerto,
                    not a.sin_cierre, a.voz)
@@ -130,10 +131,18 @@ def cmd_revisar(a) -> None:
 
 def cmd_demo(a) -> None:
     ej = DIR_COPILOTO / "ejemplos"
-    sesion = Sesion.cargar(ej / "sesion_demo.json")
+    if a.negociacion:
+        ej = ej / "negociacion"
+        sesion = Sesion.cargar(ej / "sesion.json")
+        transcripcion = ej / "transcripcion.txt"
+    else:
+        sesion = Sesion.cargar(ej / "sesion_demo.json")
+        transcripcion = ej / "transcripcion_demo.txt"
     sesion.documentos = str(ej / "documentos")
-    correr_reunion(sesion, f"archivo:{ej / 'transcripcion_demo.txt'}",
-                   Path(a.registro or "reuniones/demo"), a.velocidad, voz=a.voz)
+    sesion.web = not a.sin_web
+    correr_reunion(sesion, f"archivo:{transcripcion}",
+                   Path(a.registro or f"reuniones/demo{'-negociacion' if a.negociacion else ''}"),
+                   a.velocidad, voz=a.voz)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -159,6 +168,8 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("--registro", help="carpeta para registro, acta y misiones")
     pr.add_argument("--sin-cierre", action="store_true")
     pr.add_argument("--voz", action="store_true", help="alertas altas al oído con ElevenLabs")
+    pr.add_argument("--instruccion", action="append",
+                    help="instrucción previa (repetible): 'sé duro con los plazos'")
     pr.set_defaults(f=cmd_reunion)
 
     pv = sub.add_parser("revisar", help="revisión crítica de una presentación (PDF, PPTX o imágenes)")
@@ -175,6 +186,9 @@ def main(argv: list[str] | None = None) -> None:
     pd.add_argument("--velocidad", type=float, default=0.0)
     pd.add_argument("--registro")
     pd.add_argument("--voz", action="store_true")
+    pd.add_argument("--negociacion", action="store_true",
+                    help="demo de negociación: verifica en vivo lo que dice la contraparte")
+    pd.add_argument("--sin-web", action="store_true", help="no consultar normas en la web")
     pd.set_defaults(f=cmd_demo)
 
     a = p.parse_args(argv)

@@ -1,0 +1,13 @@
+{
+  "tema": "Negociación con la Contratante sobre la continuidad del contrato EJ-2026-077 — DATOS FICTICIOS",
+  "rol": "negociador",
+  "objetivo": "Mantener el contrato (suspensión u otrosí) en vez de una terminación anticipada desfavorable",
+  "fuentes": ["memoria_demo"],
+  "documentos": "",
+  "puntos_a_vigilar": ["Afirmaciones sobre imposibilidad de ejecutar", "Suspensión, otrosí y cláusula penal", "Multas"],
+  "participantes": ["Jorge (BetaGroup)", "Andrés Pardo (Contratante)", "Marta Gil (Contratante)"],
+  "propietario": "Jorge",
+  "instrucciones": ["Verifica toda afirmación sobre lo que el contrato permite o prohíbe."],
+  "investigar": true,
+  "web": true
+}

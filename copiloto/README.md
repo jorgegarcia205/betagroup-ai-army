@@ -83,6 +83,48 @@ pliego sobre las garantías?"*.
 
 Para recibir las alertas en el celular, configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`.
 
+## Verificar en vivo lo que dice la otra parte ("¿eso es cierto?")
+
+Es lo que más valor da en una negociación. Si la contraparte dice *"el contrato
+no se puede ejecutar"* o *"tocaría hacer 100 cambios"*, el copiloto:
+
+1. **Detecta la afirmación.** Lo hace solo, cuando la afirmación mueve la mesa, o
+   cuando tú dices *"Copiloto, verifica eso"* o escribes `/verifica`.
+2. **Sale a investigar en paralelo, sin frenar la reunión.** Usa herramientas:
+   busca y **cuenta** en el contrato, lee la cláusula completa, consulta la
+   memoria de Beta y SECOP, y busca la norma en **sitios oficiales**
+   (Secretaría del Senado, Función Pública, SUIN, Colombia Compra, altas cortes,
+   BOE). Tiene un límite de unos 75 segundos para no llegar tarde.
+3. **Te da un veredicto**: ✅ cierto · ❌ falso · 📏 exagerado · ◐ parcialmente
+   cierto · ❔ sin verificar. Trae la evidencia textual, lo que revisó, **cómo
+   responder** y **la pregunta para desarmar la afirmación**.
+
+```
+🔎 📏 EXAGERADO — Andrés Pardo (Contratante): «tocaría hacer más de cien cambios al contrato»
+   Exagerado: el contrato tiene 18 cláusulas y la 10 permite un otrosí puntual.
+   🗣️ Responde: Basta un otrosí al plazo; las demás cláusulas siguen vigentes.
+   ❓ Pregunta: «¿Cuáles serían esos cien cambios? ¿Podemos listarlos?»
+   📄 documentos · contrato (parte 2): “Las modificaciones no requieren renegociar las demás cláusulas”
+   🧪 Qué revisé: Conté las cláusulas → Leí la cláusula 10
+```
+
+**Regla de oro:** si el veredicto no tiene una cita que exista de verdad en lo
+que revisó, baja a "sin verificar". En una negociación, decir "es falso" sin
+prueba es peor que no decir nada.
+
+**Instrucciones**, antes o en mitad de la reunión:
+- Antes: `--instruccion "sé muy duro con todo lo de plazos"` (se puede repetir),
+  o el campo `instrucciones` de la sesión.
+- En vivo: `/instruccion no aceptes la terminación sin alternativas`, o en voz
+  alta *"Copiloto, instrucción: …"*.
+- Mandan sobre el criterio del copiloto y llegan a cada análisis y a cada
+  verificación.
+
+Demo, con datos ficticios: `python -m copiloto demo --negociacion`.
+
+Desde Claude: la herramienta MCP `verificar_afirmacion` hace lo mismo. Sirve,
+por ejemplo, para preguntarle desde el celular en plena reunión.
+
 ## Revisar presentaciones (crítico, para llegar alineados)
 
 ```bash
@@ -115,6 +157,7 @@ como abogado y dame el acta"*.
 
 | Herramienta | Qué hace |
 |---|---|
+| `verificar_afirmacion` | ¿Es cierto? Investiga con herramientas y da veredicto con pruebas. |
 | `buscar_en_memoria` | Fragmentos con cita de las fuentes elegidas (por defecto, ninguna con datos personales). |
 | `revisar_presentacion` | Informe crítico de un PDF, PPTX o imagen. |
 | `analizar_reunion` | Transcripción → alertas con cita verificada + acta + misiones. |
@@ -205,6 +248,11 @@ licitaciones) es implementar una clase con `buscar(consulta) -> [Fragmento]`.
   hora; hay que medirlo en el piloto con `usage` en el registro.
 
 ## Estado y próximos pasos
+
+**Hecho (v0.3):** verificación de afirmaciones en vivo con herramientas (rol
+"negociador"), instrucciones previas y en vivo, veredictos en el acta, en
+Telegram y por voz, y la herramienta MCP `verificar_afirmacion`. Hay 25 pruebas
+sin red.
 
 **Hecho (v0.2):** revisión crítica de presentaciones, servidor MCP (local y
 remoto con token) y voz al oído con ElevenLabs. Hay 20 pruebas sin red.

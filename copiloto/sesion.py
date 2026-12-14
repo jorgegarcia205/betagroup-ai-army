@@ -30,6 +30,9 @@ class Sesion:
     participantes: list[str] = field(default_factory=list)
     propietario: str = "Jorge"                                 # a quién asesora el copiloto
     limite_documentos_clave: int = 200_000                    # caracteres en contexto (caché)
+    instrucciones: list[str] = field(default_factory=list)    # "sé duro con...", "verifica todo lo de plazos"
+    investigar: bool = True                                    # verificar afirmaciones con herramientas
+    web: bool = True                                           # normas en sitios oficiales
 
     def guardar(self, ruta: str | Path) -> None:
         Path(ruta).write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -44,6 +47,8 @@ class Sesion:
             lineas.append(f"Objetivo de {self.propietario}: {self.objetivo}")
         if self.participantes:
             lineas.append(f"Participantes: {', '.join(self.participantes)}")
+        if self.instrucciones:
+            lineas.append("Instrucciones previas:\n" + "\n".join(f"  - {i}" for i in self.instrucciones))
         if self.puntos_a_vigilar:
             lineas.append("Puntos a vigilar:\n" + "\n".join(f"  - {p}" for p in self.puntos_a_vigilar))
         return "\n".join(lineas)

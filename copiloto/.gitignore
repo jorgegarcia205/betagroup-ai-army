@@ -4,3 +4,4 @@ sesion*.json
 !ejemplos/sesion_demo.json
 memoria_local/*
 !memoria_local/README.md
+!ejemplos/negociacion/sesion.json

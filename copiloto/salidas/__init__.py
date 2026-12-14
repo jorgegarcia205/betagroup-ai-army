@@ -34,6 +34,26 @@ def formatear_alerta(a: dict, color: bool = False) -> str:
     return "\n".join(lineas)
 
 
+SELLO = {"cierto": "✅ CIERTO", "falso": "❌ FALSO", "exagerado": "📏 EXAGERADO",
+         "parcialmente_cierto": "◐ PARCIALMENTE CIERTO", "sin_verificar": "❔ SIN VERIFICAR"}
+
+
+def formatear_veredicto(v: dict) -> str:
+    lineas = [f"🔎 {SELLO.get(v['veredicto'], v['veredicto'])} — {v['quien']}: «{v['afirmacion']}»",
+              f"   {v['resumen']}"]
+    if v.get("veredicto_original"):
+        lineas.append(f"   (El análisis decía «{v['veredicto_original']}», pero sin cita verificable no se afirma.)")
+    if v.get("contraargumento"):
+        lineas.append(f"   🗣️ Responde: {v['contraargumento']}")
+    if v.get("pregunta_para_desarmarla"):
+        lineas.append(f"   ❓ Pregunta: «{v['pregunta_para_desarmarla']}»")
+    for e in v.get("evidencias", [])[:4]:
+        lineas.append(f"   📄 {e['fuente']} · {e['ubicacion']}: “{e['cita_textual'][:220]}”")
+    if v.get("que_hice"):
+        lineas.append("   🧪 Qué revisé: " + " → ".join(v["que_hice"][:6]))
+    return "\n".join(lineas)
+
+
 class Consola:
     def __init__(self, mostrar_transcripcion: bool = True, color: bool = True):
         self.mostrar_transcripcion = mostrar_transcripcion
@@ -48,6 +68,15 @@ class Consola:
 
     def apunte(self, texto: str) -> None:
         print(f"   📝 {texto}", flush=True)
+
+    def investigando(self, quien: str, afirmacion: str) -> None:
+        print(f"   🔎 Verificando lo que dijo {quien}: «{afirmacion[:120]}»…", flush=True)
+
+    def veredicto(self, v: dict) -> None:
+        print("\n" + formatear_veredicto(v) + "\n", flush=True)
+
+    def instruccion(self, texto: str) -> None:
+        print(f"   🧭 Instrucción registrada: {texto}", flush=True)
 
     def respuesta(self, pregunta: str, datos: dict) -> None:
         print(f"\n🤖 {pregunta}\n   {datos['respuesta']}", flush=True)
@@ -82,6 +111,9 @@ class Telegram:
     def respuesta(self, pregunta: str, datos: dict) -> None:
         self._enviar(f"🤖 {pregunta}\n{datos['respuesta']}")
 
+    def veredicto(self, v: dict) -> None:
+        self._enviar(formatear_veredicto(v))
+
 
 class RegistroJSONL:
     def __init__(self, ruta: str | Path):
@@ -103,3 +135,9 @@ class RegistroJSONL:
 
     def respuesta(self, pregunta: str, datos: dict) -> None:
         self._escribir("respuesta", {"pregunta": pregunta, **datos})
+
+    def veredicto(self, v: dict) -> None:
+        self._escribir("veredicto", v)
+
+    def instruccion(self, texto: str) -> None:
+        self._escribir("instruccion", texto)

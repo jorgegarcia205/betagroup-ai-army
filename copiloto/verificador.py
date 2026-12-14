@@ -16,6 +16,20 @@ from difflib import SequenceMatcher
 
 from .memoria.fuentes import normalizar
 
+ESQUEMA_EVIDENCIAS = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "fuente": {"type": "string"},
+            "ubicacion": {"type": "string"},
+            "cita_textual": {"type": "string"},
+        },
+        "required": ["fuente", "ubicacion", "cita_textual"],
+        "additionalProperties": False,
+    },
+}
+
 TIPOS_QUE_EXIGEN_EVIDENCIA = {"riesgo_legal", "contradiccion", "riesgo_financiero", "brecha_tecnica"}
 
 

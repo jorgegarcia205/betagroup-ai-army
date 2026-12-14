@@ -54,6 +54,9 @@ def desde_archivo(motor: Motor, ruta: str | Path, velocidad: float = 0.0) -> Non
 AYUDA_CONSOLA = """Escribe lo que se dice como 'Nombre: texto' (o pega bloques).
   ? pregunta        → pregúntale al copiloto
   /rol <id>         → cambia de sombrero (ej. /rol analista_financiero)
+  /verifica [texto] → ¿es cierto? investiga lo último que dijo la otra parte (o el texto)
+  /instruccion <t>  → instrucción en vivo (ej. "sé duro con todo lo de plazos")
+  /instrucciones    → ver instrucciones vigentes
   /pantalla <ruta>  → el copiloto "ve" una captura de lo que se comparte
   /revisar <ruta>   → revisión crítica de una presentación (PDF/PPTX)
   /analizar         → fuerza un análisis ya
@@ -79,6 +82,20 @@ def desde_consola(motor: Motor) -> None:
                 print(f"   Rol actual: {motor.rol.nombre}")
             except (IndexError, KeyError) as exc:
                 print(f"   {exc}")
+        elif linea.startswith("/verifica"):
+            resto = linea[len("/verifica"):].strip()
+            if resto:
+                p = parsear_linea(resto)
+                quien, texto = (p[1], p[2]) if p else ("(alguien)", resto)
+                motor.verificar_afirmacion(quien, texto)
+            elif (ultima := motor._ultima_de_otro()) is not None:
+                motor.verificar_afirmacion(ultima.hablante, ultima.texto)
+            else:
+                print("   No hay nada que verificar todavía.")
+        elif linea.startswith("/instrucciones"):
+            print("\n".join(f"   - {i}" for i in motor.instrucciones) or "   (ninguna)")
+        elif linea.startswith("/instruccion"):
+            motor.agregar_instruccion(linea[len("/instruccion"):].strip())
         elif linea.startswith("/revisar"):
             from .. import revisor
 

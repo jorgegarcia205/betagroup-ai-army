@@ -27,6 +27,11 @@ class LLMFalso:
 
     def __init__(self):
         self.llamadas: list[dict] = []
+        self.conteos: list[str] = []
+        self.lecturas: list[str] = []
+
+    def analisis(self) -> list[dict]:
+        return [c for c in self.llamadas if "mensaje" in c and "alertas" in c["esquema"]["properties"]]
 
     def json(self, *, sistema, contexto_estable, mensaje, esquema, esfuerzo="low", max_tokens=4000):
         self.llamadas.append({"contexto": contexto_estable, "mensaje": mensaje, "esquema": esquema})
@@ -48,6 +53,13 @@ class LLMFalso:
                      "confianza": "media"},
                 ],
                 "apuntes": ["La entidad dice que observaciones vencen el 18 de diciembre."],
+                "afirmaciones_a_verificar": [
+                    {"quien": "Andrés Pardo (Contratante)", "afirmacion": "tocaría hacer más de cien cambios al contrato",
+                     "por_que_importa": "Justifica terminar", "prioridad": "alta"},
+                    {"quien": "Jorge", "afirmacion": "lo mío no se verifica", "por_que_importa": "-",
+                     "prioridad": "alta"},
+                    {"quien": "Laura", "afirmacion": "trivial", "por_que_importa": "-", "prioridad": "baja"},
+                ],
             }
         if "respuesta" in props:
             return {"respuesta": "No hay anticipo; 80% mensual y 20% a la liquidación.",
@@ -81,6 +93,25 @@ class LLMFalso:
                     "participantes": []}
         raise AssertionError("esquema inesperado")
 
+    def investigar(self, *, sistema, contexto_estable, mensaje, herramientas, ejecutar, esquema,
+                   esfuerzo="medium", limite_segundos=75.0, max_pasos=12):
+        """Simula a Claude investigando: usa las herramientas de verdad."""
+        self.llamadas.append({"investigar": mensaje, "herramientas": [h.get("name") for h in herramientas]})
+        ejecutar("listar_documentos", {})
+        conteo = ejecutar("buscar_en_documentos", {"patron": r"clausula \d+\.", "max_resultados": 2})
+        self.conteos.append(conteo)
+        self.lecturas.append(ejecutar("leer_documento", {"ubicacion": "contrato_EJ-2026-077.md"}))
+        return {"veredicto": "exagerado", "resumen": "Exagerado: el contrato tiene 18 cláusulas y basta un otrosí.",
+                "explicacion": "La cláusula 10 permite modificar sin renegociar todo.",
+                "que_hice": ["Conté las cláusulas", "Leí la cláusula 10"],
+                "evidencias": [
+                    {"fuente": "documentos", "ubicacion": "contrato (parte 2)",
+                     "cita_textual": "Las modificaciones no requieren renegociar las demás cláusulas"},
+                    {"fuente": "documentos", "ubicacion": "contrato", "cita_textual": "Se prohíbe toda suspensión del contrato"},
+                    {"fuente": "web", "ubicacion": "https://inventada.example/ley", "cita_textual": "algo"}],
+                "contraargumento": "Basta un otrosí al plazo.", "pregunta_para_desarmarla": "¿Cuáles son los cien cambios?",
+                "confianza": "alta"}, {"https://www.secretariasenado.gov.co/ley80"}
+
     def describir_imagen(self, *, imagen, tipo_mime, instruccion):
         return "Diapositiva: 'Cronograma — cierre 22 de diciembre'"
 
@@ -88,6 +119,16 @@ class LLMFalso:
 class SalidaMemoria:
     def __init__(self):
         self.alertas, self.respuestas, self.apuntes = [], [], []
+        self.veredictos, self.en_curso, self.instrucciones = [], [], []
+
+    def investigando(self, quien, afirmacion):
+        self.en_curso.append(afirmacion)
+
+    def veredicto(self, v):
+        self.veredictos.append(v)
+
+    def instruccion(self, t):
+        self.instrucciones.append(t)
 
     def alerta(self, a):
         self.alertas.append(a)
@@ -235,9 +276,9 @@ def test_analisis_por_tramos_con_reloj_de_la_reunion():
     motor.min_caracteres, motor.cada_segundos = 50, 25
     motor.recibir(Intervencion("Ana", "x" * 60, 0))
     motor.recibir(Intervencion("Ana", "y" * 60, 10))   # 10 s: aún no
-    assert len(llm.llamadas) == 0
+    assert len(llm.analisis()) == 0
     motor.recibir(Intervencion("Ana", "z" * 60, 30))   # 30 s: analiza
-    assert len(llm.llamadas) == 1
+    assert len(llm.analisis()) == 1
 
 
 def test_cambio_de_rol_y_pantalla():
@@ -310,3 +351,90 @@ def test_servidor_mcp_expone_herramientas_y_busca():
     res = servidor_mcp.buscar_en_memoria("compromiso verbal adenda", fuentes=["memoria_demo"])
     assert res and res[0]["fuente"] == "memoria_demo"
     assert "talento" not in servidor_mcp._fuentes_por_defecto()
+
+
+# ------------------------------------------------------ verificación en vivo ----
+NEG = EJ / "negociacion"
+
+
+def motor_negociacion(llm=None, salida=None):
+    sesion = Sesion.cargar(NEG / "sesion.json")
+    sesion.documentos = str(NEG / "documentos")
+    return Motor(sesion, cargar_roles(), Memoria([Carpeta("memoria_demo", EJ / "memoria_beta")]),
+                 llm or LLMFalso(), [salida or SalidaMemoria()], en_segundo_plano=False)
+
+
+def test_negociacion_verifica_en_vivo_y_obedece_instrucciones(tmp_path):
+    llm, salida = LLMFalso(), SalidaMemoria()
+    motor = motor_negociacion(llm, salida)
+    entradas.desde_archivo(motor, NEG / "transcripcion.txt")
+
+    # "Copiloto, verifica eso" investiga lo último que dijo la contraparte.
+    investigadas = [v["afirmacion"] for v in salida.veredictos]
+    assert any("no permite suspensiones" in a for a in investigadas)
+    # Las afirmaciones detectadas en el análisis también se investigan (no las de Jorge ni las triviales).
+    assert any("cien cambios" in a for a in investigadas)
+    assert not any("lo mío" in a or a == "trivial" for a in investigadas)
+
+    # La instrucción dicha en voz alta queda vigente y llega a los análisis.
+    assert any("terminar el contrato" in i for i in motor.instrucciones)
+    assert any("terminar el contrato" in c.get("mensaje", "") for c in llm.llamadas if "mensaje" in c)
+
+    # El investigador "hace la prueba": cuenta las cláusulas reales del contrato.
+    assert "Coincidencias: 18" in llm.conteos[0]
+    assert "CLÁUSULA 10" in llm.lecturas[0]
+    # Web restringida a sitios oficiales.
+    assert "web_search" in next(c for c in llm.llamadas if "investigar" in c)["herramientas"]
+
+    v = salida.veredictos[0]
+    citas = [e["cita_textual"] for e in v["evidencias"]]
+    assert citas == ["Las modificaciones no requieren renegociar las demás cláusulas"]
+    assert v["citas_descartadas"] == 2  # cita inventada + URL que la búsqueda nunca devolvió
+
+    cierre.cerrar(motor, llm, tmp_path)
+    assert "Afirmaciones verificadas" in (tmp_path / "acta.md").read_text(encoding="utf-8")
+
+
+def test_veredicto_sin_evidencia_se_degrada():
+    class SinPruebas(LLMFalso):
+        def investigar(self, **kw):
+            datos, urls = super().investigar(**kw)
+            datos["evidencias"] = [{"fuente": "documentos", "ubicacion": "x", "cita_textual": "texto que no existe en nada"}]
+            return datos, urls
+
+    salida = SalidaMemoria()
+    motor = motor_negociacion(SinPruebas(), salida)
+    motor.verificar_afirmacion("Marta", "el contrato no permite suspensiones")
+    v = salida.veredictos[0]
+    assert v["veredicto"] == "sin_verificar" and v["veredicto_original"] == "exagerado"
+
+
+def test_herramientas_del_investigador():
+    from copiloto.investigador import Investigador
+
+    carpeta = Carpeta("documentos", NEG / "documentos")
+    inv = Investigador(LLMFalso(), Memoria([carpeta]), carpeta, web=False)
+    assert "web_search" not in [h.get("name") for h in inv.herramientas()]
+    assert "Coincidencias: 1 " in inv.ejecutar("buscar_en_documentos", {"patron": "suspender", "max_resultados": 3})
+    assert "No existe" in inv.ejecutar("leer_documento", {"ubicacion": "otro.pdf"})
+    with pytest.raises(ValueError):
+        inv.ejecutar("borrar_todo", {})
+
+
+def test_ordenes_de_voz_no_duplican_verificaciones():
+    salida = SalidaMemoria()
+    motor = motor_negociacion(salida=salida)
+    motor.recibir(Intervencion("Jorge García", "Copiloto, verifica: el contrato prohíbe la cesión"))
+    motor.recibir(Intervencion("Jorge García", "Copiloto, verifica: el contrato prohibe la cesion"))
+    motor.recibir(Intervencion("Jorge García", "Copiloto, instrucción: no aceptes terminación"))
+    assert len(salida.veredictos) == 1
+    assert motor.instrucciones[-1] == "no aceptes terminación"
+
+
+def test_mcp_tiene_verificar_afirmacion():
+    import asyncio
+
+    from copiloto import servidor_mcp
+
+    nombres = {t.name for t in asyncio.run(servidor_mcp.servidor.list_tools())}
+    assert "verificar_afirmacion" in nombres

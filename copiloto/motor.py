@@ -5,12 +5,17 @@ pregunta algo):
 
     transcripción reciente ─┐
     memoria (fuentes)  ─────┼─► Claude (rol + documentos clave en caché)
-    alertas ya dadas ───────┘          │
+    tus instrucciones ──────┘          │
+                       ┌───────────────┴───────────────┐
+                       ▼                               ▼
+          alertas + apuntes                afirmaciones que importan
+                       │                               │ (en paralelo)
+                       │                    INVESTIGADOR con herramientas:
+                       │                    busca, cuenta, lee, consulta
+                       ▼                               ▼
+                 verificador de citas (determinista, para ambos)
                                        ▼
-                         verificador de citas (determinista)
-                                       │
-                                       ▼
-                    salidas privadas: consola · Telegram · registro
+              salidas privadas: consola · Telegram · voz · registro
 
 El copiloto NO habla en la reunión: le susurra a su dueño. Hablar en voz alta
 queda para una versión posterior, cuando haya métricas de precisión.
@@ -18,8 +23,10 @@ queda para una versión posterior, cuando haya métricas de precisión.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -27,7 +34,7 @@ from .llm import LLM, RespuestaRechazada
 from .memoria import Carpeta, Fragmento, Memoria
 from .roles import Rol
 from .sesion import Sesion
-from .verificador import verificar_alertas
+from .verificador import ESQUEMA_EVIDENCIAS, verificar_alertas
 
 log = logging.getLogger(__name__)
 
@@ -68,8 +75,22 @@ ESQUEMA_ANALISIS = {
             },
         },
         "apuntes": {"type": "array", "items": {"type": "string"}},
+        "afirmaciones_a_verificar": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "quien": {"type": "string"},
+                    "afirmacion": {"type": "string"},
+                    "por_que_importa": {"type": "string"},
+                    "prioridad": {"type": "string", "enum": ["alta", "media", "baja"]},
+                },
+                "required": ["quien", "afirmacion", "por_que_importa", "prioridad"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["alertas", "apuntes"],
+    "required": ["alertas", "apuntes", "afirmaciones_a_verificar"],
     "additionalProperties": False,
 }
 
@@ -77,7 +98,7 @@ ESQUEMA_RESPUESTA = {
     "type": "object",
     "properties": {
         "respuesta": {"type": "string"},
-        "evidencias": ESQUEMA_ANALISIS["properties"]["alertas"]["items"]["properties"]["evidencias"],
+        "evidencias": ESQUEMA_EVIDENCIAS,
     },
     "required": ["respuesta", "evidencias"],
     "additionalProperties": False,
@@ -97,7 +118,13 @@ REGLAS = """Reglas de trabajo (siempre):
 6. "apuntes": notas breves de lo NUEVO en este tramo (decisiones, fechas, cifras,
    compromisos con responsable). Serán la base del acta.
 7. Las transcripciones automáticas tienen errores: no construyas una alerta alta sobre
-   una palabra dudosa."""
+   una palabra dudosa.
+8. "afirmaciones_a_verificar": afirmaciones de hecho que, si son falsas o exageradas,
+   cambian la decisión o la negociación ("el contrato no se puede ejecutar", "habría que
+   cambiar 100 cláusulas", "la ley lo prohíbe", "eso cuesta el doble"). Sobre todo de la
+   contraparte. Cópialas casi literal. No incluyas opiniones ni cortesías, ni las ya
+   verificadas. Otro agente las investigará con herramientas; tú no las juzgues aquí.
+9. Cumple las instrucciones vigentes de {propietario} (abajo): mandan sobre tu criterio."""
 
 
 @dataclass
@@ -113,7 +140,8 @@ class Intervencion:
 class Motor:
     def __init__(self, sesion: Sesion, roles: dict[str, Rol], memoria: Memoria, llm: LLM,
                  salidas: list, cada_segundos: float = 25.0, min_caracteres: int = 280,
-                 ventana_caracteres: int = 5000, en_segundo_plano: bool = True):
+                 ventana_caracteres: int = 5000, en_segundo_plano: bool = True,
+                 investigador=None):
         self.sesion = sesion
         self.roles = roles
         self.rol = roles[sesion.rol]
@@ -133,11 +161,25 @@ class Motor:
         self._lock = threading.Lock()
         self._analizando = threading.Event()
 
+        self.instrucciones: list[str] = list(sesion.instrucciones)
+        self.veredictos: list[dict] = []
+        self._en_investigacion: list[str] = []
+        self._investigaciones: list[Future] = []
+        self._pool_investigacion = ThreadPoolExecutor(max_workers=2)
+
         self.documentos_clave = ""
+        self.carpeta_documentos: Carpeta | None = None
         if sesion.documentos:
             carpeta = Carpeta("documentos", sesion.documentos, "Documentos del proceso")
+            self.carpeta_documentos = carpeta
             self.documentos_clave = carpeta.texto_completo(sesion.limite_documentos_clave)
             self.memoria.fuentes.insert(0, carpeta)
+
+        if investigador is None and sesion.investigar:
+            from .investigador import Investigador
+
+            investigador = Investigador(llm, memoria, self.carpeta_documentos, web=sesion.web)
+        self.investigador = investigador
 
     # ------------------------------------------------------------------ #
     # Contexto
@@ -183,14 +225,32 @@ class Motor:
 
         texto = intervencion.texto.strip()
         if self._es_propietario(intervencion.hablante) and texto.lower().startswith("copiloto"):
-            pregunta = texto.split(" ", 1)[1] if " " in texto else texto
-            try:
-                self.preguntar(pregunta)
-            except Exception:
-                log.exception("No se pudo responder la pregunta; la reunión sigue.")
+            self._orden_de_voz(texto.split(" ", 1)[1].lstrip(",: ") if " " in texto else "")
             return
         if self._toca_analizar():
             self.disparar_analisis()
+
+    def _orden_de_voz(self, orden: str) -> None:
+        """'Copiloto, verifica eso' · 'Copiloto, instrucción: ...' · 'Copiloto, ¿...?'"""
+        bajo = orden.lower()
+        try:
+            if bajo.startswith(("instrucción", "instruccion")):
+                self.agregar_instruccion(re.sub(r"^instrucci[oó]n[:,]?\s*", "", orden, flags=re.I))
+            elif bajo.startswith(("verifica", "revisa si", "comprueba")):
+                resto = re.sub(r"^(verifica|revisa si|comprueba)( (eso|esto|lo que dijo [^,:]+))?[:,]?\s*",
+                               "", orden, flags=re.I).strip(" .,:;¿?¡!")
+                if len(resto) >= 4:
+                    self.verificar_afirmacion(self.sesion.propietario, resto)
+                elif (ultima := self._ultima_de_otro()) is not None:
+                    self.verificar_afirmacion(ultima.hablante, ultima.texto)
+            elif orden:
+                self.preguntar(orden)
+        except Exception:
+            log.exception("No se pudo atender la orden; la reunión sigue.")
+
+    def _ultima_de_otro(self) -> Intervencion | None:
+        return next((i for i in reversed(self.transcripcion)
+                     if not self._es_propietario(i.hablante) and i.hablante != "Pantalla compartida"), None)
 
     def _es_propietario(self, hablante: str) -> bool:
         return hablante.lower().startswith(self.sesion.propietario.lower())
@@ -235,7 +295,9 @@ class Motor:
 
         fragmentos = self.memoria.buscar(nuevo[-1500:])
         mensaje = (
+            f"{self._bloque_instrucciones()}"
             f"## Alertas ya dadas\n{self._alertas_previas()}\n\n"
+            f"## Afirmaciones ya verificadas o en verificación\n{self._afirmaciones_previas()}\n\n"
             f"## Memoria de BetaGroup relevante a este tramo\n{self._bloque_memoria(fragmentos)}\n\n"
             f"## Conversación reciente (contexto)\n{ventana}\n\n"
             f"## Tramo NUEVO a analizar\n{nuevo}"
@@ -258,6 +320,9 @@ class Motor:
             self.apuntes.append(apunte)
             for s in self.salidas:
                 getattr(s, "apunte", lambda _x: None)(apunte)
+        for af in datos.get("afirmaciones_a_verificar", []):
+            if af["prioridad"] in ("alta", "media") and not self._es_propietario(af["quien"]):
+                self.verificar_afirmacion(af["quien"], af["afirmacion"])
         return nuevas
 
     def _repetida(self, alerta: dict) -> bool:
@@ -270,7 +335,8 @@ class Motor:
     # ------------------------------------------------------------------ #
     def preguntar(self, pregunta: str) -> dict:
         fragmentos = self.memoria.buscar(pregunta)
-        mensaje = (f"## Memoria relevante\n{self._bloque_memoria(fragmentos)}\n\n"
+        mensaje = (f"{self._bloque_instrucciones()}"
+                   f"## Memoria relevante\n{self._bloque_memoria(fragmentos)}\n\n"
                    f"## Conversación reciente\n{self._ventana()}\n\n"
                    f"## Pregunta de {self.sesion.propietario}\n{pregunta}\n\n"
                    "Responde en 1-4 frases, directo, con evidencia textual si la hay.")
@@ -311,9 +377,69 @@ class Motor:
         self.sesion.rol = rol_id
 
     def terminar(self) -> None:
-        """Analiza lo que quedó pendiente al cerrar la reunión."""
+        """Analiza lo que quedó pendiente y espera las verificaciones en curso."""
         while self._analizando.is_set():
             time.sleep(0.2)
         if self._indice_analizado < len(self.transcripcion):
             self._analizando.set()
             self._analizar_seguro()
+        for f in list(self._investigaciones):
+            try:
+                f.result(timeout=180)
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ #
+    # Instrucciones: antes o en mitad de la reunión
+    # ------------------------------------------------------------------ #
+    def agregar_instruccion(self, instruccion: str) -> None:
+        instruccion = instruccion.strip()
+        if instruccion:
+            self.instrucciones.append(instruccion)
+            for s in self.salidas:
+                getattr(s, "instruccion", lambda _x: None)(instruccion)
+
+    def _bloque_instrucciones(self) -> str:
+        if not self.instrucciones:
+            return ""
+        return (f"## Instrucciones vigentes de {self.sesion.propietario} (mandan)\n"
+                + "\n".join(f"- {i}" for i in self.instrucciones) + "\n\n")
+
+    # ------------------------------------------------------------------ #
+    # Verificación de afirmaciones ("¿eso es cierto?")
+    # ------------------------------------------------------------------ #
+    def _afirmaciones_previas(self) -> str:
+        return "\n".join(f"- {a}" for a in self._en_investigacion[-25:]) or "(ninguna)"
+
+    def verificar_afirmacion(self, quien: str, afirmacion: str) -> Future | None:
+        """Lanza una investigación (en paralelo con la reunión) y avisa cuando hay veredicto."""
+        from .investigador import misma_afirmacion
+
+        if self.investigador is None:
+            return None
+        with self._lock:
+            if any(misma_afirmacion(afirmacion, a) for a in self._en_investigacion):
+                return None
+            self._en_investigacion.append(afirmacion)
+        for s in self.salidas:
+            getattr(s, "investigando", lambda _q, _a: None)(quien, afirmacion)
+        if self.en_segundo_plano:
+            futuro = self._pool_investigacion.submit(self._investigar, quien, afirmacion)
+        else:
+            futuro = Future()
+            futuro.set_result(self._investigar(quien, afirmacion))
+        self._investigaciones.append(futuro)
+        return futuro
+
+    def _investigar(self, quien: str, afirmacion: str) -> dict | None:
+        try:
+            v = self.investigador.investigar(quien, afirmacion, self.contexto_estable(),
+                                             self._ventana(), self.instrucciones)
+        except Exception:
+            log.exception("La verificación de «%s» falló; la reunión sigue.", afirmacion)
+            return None
+        v["t"] = time.time()
+        self.veredictos.append(v)
+        for s in self.salidas:
+            getattr(s, "veredicto", lambda _v: None)(v)
+        return v

@@ -41,10 +41,12 @@ INSTRUCCIONES = """Copiloto de BetaGroup: memoria de la empresa y expertos de co
 Usa `buscar_en_memoria` antes de afirmar algo sobre BetaGroup (experiencia, lecciones, procesos).
 Usa `revisar_presentacion` para críticas de presentaciones contra objetivos y pliegos.
 Usa `analizar_reunion` con una transcripción para obtener alertas con cita y el acta.
+Usa `verificar_afirmacion` cuando alguien diga algo dudoso ("el contrato no se puede ejecutar"):
+investiga en los documentos, la memoria y normas oficiales y da un veredicto con pruebas.
 Las citas que devuelven estas herramientas ya fueron verificadas contra el material."""
 
 servidor = MCPServer(name="copiloto-betagroup", title="Copiloto BetaGroup",
-                     instructions=INSTRUCCIONES, version="0.2.0")
+                     instructions=INSTRUCCIONES, version="0.3.0")
 
 
 def _fuentes_por_defecto() -> list[str]:
@@ -110,9 +112,37 @@ def revisar_presentacion(ruta: str, objetivo: str = "", documentos: str = "",
 
 
 @servidor.tool()
+def verificar_afirmacion(afirmacion: str, quien: str = "la contraparte", contexto: str = "",
+                         documentos: str = "", fuentes: list[str] | None = None,
+                         instrucciones: list[str] | None = None, buscar_en_web: bool = True) -> dict:
+    """¿Es cierto? Investiga una afirmación con herramientas (busca y cuenta en los documentos,
+    lee cláusulas, consulta la memoria de Beta, SECOP y normas en sitios oficiales) y devuelve
+    veredicto (cierto/falso/exagerado/parcialmente_cierto/sin_verificar), evidencia verificada,
+    qué revisó, contraargumento y la pregunta para desarmarla.
+
+    documentos: carpeta/archivo del contrato o pliego en el servidor del copiloto.
+    contexto: lo que se venía hablando, para entender la afirmación.
+    """
+    from .investigador import Investigador
+    from .memoria import Carpeta
+
+    llm = ClienteClaude()
+    memoria = Memoria.desde_catalogo(fuentes or _fuentes_por_defecto())
+    carpeta = Carpeta("documentos", documentos, "Documentos del proceso") if documentos else None
+    if carpeta:
+        memoria.fuentes.insert(0, carpeta)
+    rol = cargar_roles()["negociador"]
+    contexto_estable = f"# Tu rol: {rol.nombre}\n{rol.instrucciones}"
+    if carpeta:
+        contexto_estable += "\n\n# Documentos clave\n" + carpeta.texto_completo(200_000)
+    inv = Investigador(llm, memoria, carpeta, web=buscar_en_web)
+    return inv.investigar(quien, afirmacion, contexto_estable, contexto, instrucciones or [])
+
+
+@servidor.tool()
 def analizar_reunion(transcripcion: str, rol: str = "abogado_contratacion", objetivo: str = "",
                      tema: str = "Reunión", documentos: str = "", fuentes: list[str] | None = None,
-                     propietario: str = "Jorge") -> dict:
+                     propietario: str = "Jorge", instrucciones: list[str] | None = None) -> dict:
     """Analiza una transcripción completa ('Nombre: texto' por línea, como la exportan
     Meet/Zoom/Teams) con el rol indicado y la memoria de BetaGroup.
 
@@ -125,7 +155,7 @@ def analizar_reunion(transcripcion: str, rol: str = "abogado_contratacion", obje
     if rol not in roles:
         raise ValueError(f"Rol desconocido: {rol}. Usa uno de: {', '.join(roles)}")
     sesion = Sesion(tema=tema, rol=rol, objetivo=objetivo, fuentes=fuentes or _fuentes_por_defecto(),
-                    documentos=documentos, propietario=propietario)
+                    documentos=documentos, propietario=propietario, instrucciones=instrucciones or [])
     llm = ClienteClaude()
     motor = Motor(sesion, roles, Memoria.desde_catalogo(sesion.fuentes), llm, salidas=[],
                   min_caracteres=1500, en_segundo_plano=False)
@@ -137,7 +167,7 @@ def analizar_reunion(transcripcion: str, rol: str = "abogado_contratacion", obje
     with tempfile.TemporaryDirectory() as tmp:
         cierre.cerrar(motor, llm, tmp)
         acta = (Path(tmp) / "acta.md").read_text(encoding="utf-8")
-    return {"alertas": motor.alertas, "acta_markdown": acta}
+    return {"alertas": motor.alertas, "afirmaciones_verificadas": motor.veredictos, "acta_markdown": acta}
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -94,3 +94,11 @@ class Voz:
 
     def respuesta(self, pregunta: str, datos: dict) -> None:
         self._cola.put(datos["respuesta"])
+
+    def veredicto(self, v: dict) -> None:
+        # Al oído sólo lo accionable: el veredicto y la pregunta para desarmarla.
+        if v["veredicto"] in ("falso", "exagerado", "parcialmente_cierto", "cierto") and v.get("evidencias"):
+            frase = v["resumen"]
+            if v.get("pregunta_para_desarmarla") and v["veredicto"] != "cierto":
+                frase += f" Pregunta: {v['pregunta_para_desarmarla']}"
+            self._cola.put(frase)
