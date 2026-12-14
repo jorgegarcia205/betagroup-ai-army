@@ -26,6 +26,7 @@ from . import cierre, entradas, revisor
 from .llm import ClienteClaude
 from .memoria import DIR_COPILOTO, Memoria, cargar_catalogo
 from .motor import Motor
+from .presupuesto import Presupuesto
 from .roles import cargar_roles
 from .salidas import Consola, RegistroJSONL, Telegram
 from .sesion import Sesion, preparar_desde_instruccion
@@ -53,7 +54,8 @@ def cmd_preparar(a) -> None:
 def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: float = 0.0,
                    url_publica: str = "", puerto: int = 8787, hacer_cierre: bool = True,
                    voz: bool = False, opciones_local: dict | None = None) -> None:
-    llm = ClienteClaude()
+    presupuesto = Presupuesto(sesion.max_llamadas)
+    llm = ClienteClaude(presupuesto=presupuesto)
     roles = cargar_roles()
     if sesion.rol not in roles:
         sys.exit(f"Rol '{sesion.rol}' no existe. Usa: {', '.join(roles)}")
@@ -66,8 +68,10 @@ def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: fl
     motor = Motor(sesion, roles, memoria, llm, salidas,
                   en_segundo_plano=not entrada.startswith("archivo:"))
 
-    print(f"\n=== Copiloto BetaGroup · {motor.rol.nombre} ===\n{sesion.resumen()}\n"
-          f"Fuentes:\n{memoria.describir()}\n")
+    print(f"\n=== Asistente BetaGroup · {motor.rol.nombre} ===\n{sesion.resumen()}\n"
+          f"Fuentes:\n{memoria.describir()}\n"
+          f"Tope: {presupuesto.max} llamadas a la API ({presupuesto.reserva} reservadas para ti y el acta).\n"
+          f"Para hablarle en voz alta: «{motor.nombres[0]}, verifica eso» · «{motor.nombres[0]}, ¿…?»\n")
 
     if entrada == "consola":
         entradas.desde_consola(motor)
@@ -110,13 +114,21 @@ def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: fl
 
     if hacer_cierre and motor.transcripcion:
         print("\nGenerando acta y misiones…")
-        cierre.cerrar(motor, llm, directorio)
-        print(f"Listo: {directorio / 'acta.md'} y {directorio / 'misiones.json'}")
+        try:
+            cierre.cerrar(motor, llm, directorio)
+            print(f"Listo: {directorio / 'acta.md'} y {directorio / 'misiones.json'}")
+        except Exception as exc:
+            print(f"No se pudo generar el acta ({exc}); la transcripción queda en {directorio / 'registro.jsonl'}.")
+    print(f"\n{presupuesto.resumen()}")
 
 
 def cmd_reunion(a) -> None:
     sesion = Sesion.cargar(a.sesion)
     sesion.instrucciones += a.instruccion or []
+    if a.nombre:
+        sesion.nombre = a.nombre
+    if a.max_llamadas:
+        sesion.max_llamadas = a.max_llamadas
     directorio = Path(a.registro or f"reuniones/{datetime.now():%Y%m%d-%H%M}")
     opciones_local = {"modelo_whisper": a.whisper, "pantalla": not a.sin_pantalla,
                       "cada_pantalla_s": a.cada_pantalla, "monitor": a.monitor,
@@ -156,6 +168,8 @@ def cmd_demo(a) -> None:
         transcripcion = ej / "transcripcion_demo.txt"
     sesion.documentos = str(ej / "documentos")
     sesion.web = not a.sin_web
+    if a.max_llamadas:
+        sesion.max_llamadas = a.max_llamadas
     correr_reunion(sesion, f"archivo:{transcripcion}",
                    Path(a.registro or f"reuniones/demo{'-negociacion' if a.negociacion else ''}"),
                    a.velocidad, voz=a.voz)
@@ -181,7 +195,7 @@ def main(argv: list[str] | None = None) -> None:
                     help="local (escucha y ve desde tu PC) | consola | archivo:<ruta> | recall:<url>")
     pr.add_argument("--whisper", default="small", help="local: tiny|base|small|medium|large-v3")
     pr.add_argument("--sin-pantalla", action="store_true", help="local: no mirar la pantalla")
-    pr.add_argument("--cada-pantalla", type=float, default=10.0, help="local: segundos entre capturas")
+    pr.add_argument("--cada-pantalla", type=float, default=5.0, help="local: segundos entre capturas")
     pr.add_argument("--monitor", type=int, default=1, help="local: qué pantalla mirar (1 = principal)")
     pr.add_argument("--sin-microfono", action="store_true", help="local: sólo audio del sistema")
     pr.add_argument("--etiqueta-otros", default="Contraparte", help="local: nombre para el audio del PC")
@@ -193,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("--voz", action="store_true", help="alertas altas al oído con ElevenLabs")
     pr.add_argument("--instruccion", action="append",
                     help="instrucción previa (repetible): 'sé duro con los plazos'")
+    pr.add_argument("--nombre", help="cómo lo llamas en voz alta; variantes con coma: 'Atenea,Atenia'")
+    pr.add_argument("--max-llamadas", type=int, help="tope de llamadas a la API en la reunión (defecto 150)")
     pr.set_defaults(f=cmd_reunion)
 
     pv = sub.add_parser("revisar", help="revisión crítica de una presentación (PDF, PPTX o imágenes)")
@@ -212,6 +228,7 @@ def main(argv: list[str] | None = None) -> None:
     pd.add_argument("--negociacion", action="store_true",
                     help="demo de negociación: verifica en vivo lo que dice la contraparte")
     pd.add_argument("--sin-web", action="store_true", help="no consultar normas en la web")
+    pd.add_argument("--max-llamadas", type=int)
     pd.set_defaults(f=cmd_demo)
 
     a = p.parse_args(argv)

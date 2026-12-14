@@ -5,4 +5,4 @@ pida (abogado, analista financiero, evaluador técnico...), se conecta a la
 memoria de BetaGroup que se elija y le susurra a su dueño alertas con cita,
 preguntas sugeridas y apuntes. Al cerrar, deja acta y misiones para el Army.
 """
-__version__ = "0.4.0"
+__version__ = "0.5.0"

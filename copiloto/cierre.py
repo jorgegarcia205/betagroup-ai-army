@@ -59,6 +59,8 @@ def cerrar(motor: Motor, llm: LLM, directorio: str | Path) -> dict:
     alertas = "\n".join(f"- [{a['tipo']}/{a['prioridad']}] {a['titulo']}: {a['mensaje']}"
                         for a in motor.alertas) or "(ninguna)"
     apuntes = "\n".join(f"- {a}" for a in motor.apuntes) or "(ninguno)"
+    pantallas = "\n".join(f"- Pantalla {x.n} [{x.nota}]: {x.tesis} | Mostraba: {x.que_muestra[:400]}"
+                          for x in motor.pantallas.todas if x.criticas and not x.sin_contenido()) or "(ninguna)"
     veredictos = "\n".join(f"- {v['quien']}: «{v['afirmacion']}» → {v['veredicto']}: {v['resumen']}"
                            for v in motor.veredictos) or "(ninguna)"
 
@@ -66,6 +68,7 @@ def cerrar(motor: Motor, llm: LLM, directorio: str | Path) -> dict:
         f"{AGENTES_ARMY}\n\n## Apuntes tomados en vivo\n{apuntes}\n\n"
         f"## Alertas dadas en vivo\n{alertas}\n\n"
         f"## Afirmaciones verificadas en vivo\n{veredictos}\n\n"
+        f"## Pantallas compartidas (crítica en vivo)\n{pantallas}\n\n"
         f"## Transcripción completa\n{transcripcion}\n\n"
         "Elabora el cierre. Compromisos sólo si alguien los dijo (indica quién lo dijo). "
         "Las observaciones sugeridas son borradores para que el equipo jurídico de BetaGroup "
@@ -104,6 +107,10 @@ def acta_markdown(motor: Motor, d: dict) -> str:
         lineas += ["", "## Afirmaciones verificadas", "| Quién | Afirmación | Veredicto | Por qué |", "|---|---|---|---|"]
         lineas += [f"| {v['quien']} | {v['afirmacion']} | **{v['veredicto'].replace('_', ' ')}** | {v['resumen']} |"
                    for v in motor.veredictos]
+    vistas = [x for x in motor.pantallas.todas if x.criticas and not x.sin_contenido()]
+    if vistas:
+        lineas += ["", "## Pantallas compartidas", "| # | Nota | Quería que creyéramos | Qué mostraba |", "|---|---|---|---|"]
+        lineas += [f"| {x.n} | {x.nota} | {x.tesis} | {x.que_muestra[:160].replace(chr(10), ' ')} |" for x in vistas]
     if motor.alertas:
         lineas += ["", "## Alertas dadas durante la reunión"]
         lineas += [f"- [{a['prioridad']}] {a['titulo']}" + (" *(sin cita verificable)*" if a.get("verificar") else "")

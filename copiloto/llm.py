@@ -39,12 +39,22 @@ class LLM(Protocol):
 
 
 class ClienteClaude:
-    def __init__(self, modelo: str = MODELO):
+    def __init__(self, modelo: str = MODELO, presupuesto=None):
         import anthropic  # import diferido: las pruebas no necesitan el SDK
 
         self._anthropic = anthropic
         self.cliente = anthropic.Anthropic()
         self.modelo = modelo
+        self.presupuesto = presupuesto   # Presupuesto: tope de llamadas por reunión
+
+    def _crear(self, **kwargs):
+        """Toda llamada pasa por aquí: se cobra del presupuesto y se anotan los tokens."""
+        if self.presupuesto is not None:
+            self.presupuesto.gastar()
+        respuesta = self.cliente.beta.messages.create(**kwargs)
+        if self.presupuesto is not None:
+            self.presupuesto.registrar_uso(getattr(respuesta, "usage", None))
+        return respuesta
 
     def json(self, *, sistema: str, contexto_estable: str, mensaje: "str | list[dict]",
              esquema: dict, esfuerzo: str = "low", max_tokens: int = 4000) -> dict:
@@ -58,7 +68,7 @@ class ClienteClaude:
                 "cache_control": {"type": "ephemeral", "ttl": "1h"},
             })
 
-        respuesta = self.cliente.beta.messages.create(
+        respuesta = self._crear(
             model=self.modelo,
             max_tokens=max_tokens,
             system=bloques_sistema,
@@ -84,7 +94,7 @@ class ClienteClaude:
         """Lee una captura de lo que se comparte en pantalla (diapositiva, pliego, Excel)."""
         import base64
 
-        respuesta = self.cliente.beta.messages.create(
+        respuesta = self._crear(
             model=self.modelo,
             max_tokens=3000,
             messages=[{"role": "user", "content": [
@@ -124,7 +134,7 @@ class ClienteClaude:
 
         for paso in range(max_pasos + 3):
             extra = {"container": contenedor} if contenedor else {}
-            r = self.cliente.beta.messages.create(
+            r = self._crear(
                 model=self.modelo, max_tokens=8000, system=bloques_sistema, messages=mensajes,
                 tools=herramientas,
                 output_config={"effort": esfuerzo, "format": {"type": "json_schema", "schema": esquema}},
@@ -154,7 +164,9 @@ class ClienteClaude:
                         salida, error = f"Error: {exc}", True
                     resultados.append({"type": "tool_result", "tool_use_id": b.id,
                                        "content": salida, "is_error": error})
-            if not aviso_dado and (time.monotonic() - inicio > limite_segundos or paso >= max_pasos):
+            poco_presupuesto = self.presupuesto is not None and self.presupuesto.restantes() <= 2
+            if not aviso_dado and (time.monotonic() - inicio > limite_segundos or paso >= max_pasos
+                                   or poco_presupuesto):
                 resultados.append({"type": "text", "text": (
                     "Se acabó el tiempo: la reunión sigue. No uses más herramientas; da ya tu "
                     "veredicto con lo que encontraste (usa 'sin_verificar' si no alcanza).")})

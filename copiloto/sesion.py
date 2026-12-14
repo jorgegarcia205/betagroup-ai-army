@@ -12,6 +12,7 @@ La sesión se guarda como JSON para reutilizarla, versionarla y auditarla.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -33,6 +34,10 @@ class Sesion:
     instrucciones: list[str] = field(default_factory=list)    # "sé duro con...", "verifica todo lo de plazos"
     investigar: bool = True                                    # verificar afirmaciones con herramientas
     web: bool = True                                           # normas en sitios oficiales
+    # Cómo lo llamas en voz alta ("Atenea, verifica eso"). Admite variantes separadas
+    # por coma por si la transcripción lo escribe distinto: "Atenea, Atenia".
+    nombre: str = field(default_factory=lambda: os.getenv("COPILOTO_NOMBRE", "copiloto"))
+    max_llamadas: int = 150                                    # tope de llamadas a la API por reunión
 
     def guardar(self, ruta: str | Path) -> None:
         Path(ruta).write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -42,7 +47,8 @@ class Sesion:
         return cls(**json.loads(Path(ruta).read_text(encoding="utf-8")))
 
     def resumen(self) -> str:
-        lineas = [f"Tema: {self.tema}", f"Rol: {self.rol}"]
+        lineas = [f"Tema: {self.tema}", f"Rol: {self.rol}",
+                  f"Te llaman: {self.nombre.split(',')[0].strip()}"]
         if self.objetivo:
             lineas.append(f"Objetivo de {self.propietario}: {self.objetivo}")
         if self.participantes:

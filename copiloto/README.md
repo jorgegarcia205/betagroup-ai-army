@@ -1,4 +1,4 @@
-# Copiloto de reuniones BetaGroup (v0.1)
+# Copiloto de reuniones BetaGroup (v0.5)
 
 Un asistente que **entra a la reunión, escucha, lee lo que se comparte en pantalla,
 se pone el sombrero que le pidas** (abogado, analista financiero, evaluador
@@ -76,14 +76,15 @@ python -m copiloto reunion --sesion sesion.json --entrada local
   transcripción la hace **Whisper en tu PC**: sin API, sin internet y sin costo.
   La primera vez descarga el modelo. `--whisper small` es el equilibrio; usa
   `medium` o `large-v3` si tienes GPU.
-- **Ojos:** mira la pantalla cada 10 segundos (`--cada-pantalla`) y solo cuando
-  **cambia**, por ejemplo con una nueva diapositiva, se la pasa a Claude para
-  que la lea y la cruce con lo que se dice. `--monitor 2` mira la segunda
-  pantalla y `--sin-pantalla` la apaga.
+- **Ojos:** mira la pantalla cada 5 segundos (`--cada-pantalla`; capturar es
+  local y gratis). Cuando aparece una pantalla **nueva y quieta**, la critica
+  **junto con lo que se dice mientras está visible**: ver "Diapositivas" abajo.
+  `--monitor 2` mira la segunda pantalla y `--sin-pantalla` la apaga.
 - **Cerebro:** Claude, por API. Es lo único que sale a internet, y le llega
   texto e imágenes de la pantalla, nunca el audio.
 - **No participa.** Te habla solo a ti, por consola, Telegram o voz. Le puedes
-  decir en voz alta *"Copiloto, verifica eso"* y te oye por tu micrófono.
+  hablar en voz alta por su nombre, *"⟨nombre⟩, verifica eso"*, y te oye por tu
+  micrófono (ver "Nombre" abajo).
   Mientras escucha, la consola acepta `/verifica`, `/instruccion` y los demás
   comandos.
 - **Usa audífonos**, para que el micrófono no recoja a los demás. Si no, hay un
@@ -97,6 +98,61 @@ El copiloto también **lee la mesa** (🧠): deduce el objetivo real de la
 contraparte aunque no lo diga, detecta cambios de postura y tácticas, y propone
 la jugada que más te acerca a **tu** objetivo de la sesión. Por ejemplo:
 "tumbar esta presentación" o "mantener el contrato".
+
+### Diapositivas: lo que se muestra + lo que se dice de ella
+
+Quien presenta se queda en una diapositiva y la explica. El asistente no lee la
+diapositiva sola ni oye la explicación sola: **las cruza**. Cada diapositiva se
+critica con todo lo que se dijo mientras estaba en pantalla, con tu objetivo,
+tus instrucciones, los documentos clave y la memoria de BetaGroup:
+
+| Alerta | Qué detecta |
+|---|---|
+| 🔀 `dice_vs_muestra` | Lo que DICE no cuadra con lo que MUESTRA ("40 % de ahorro" con una diapositiva que dice 15 %). |
+| 🧮 `dato_sin_soporte` | Cifras sin fuente, sumas que no dan, gráficas con ejes engañosos, "líderes del sector" sin prueba. |
+| 🕳️ `omision` | Lo que calla: riesgos, costos, plazos, supuestos, lo que exige el pliego. |
+| 🪶 `argumento_debil` | Saltos lógicos, conclusiones que no se siguen, relleno. |
+
+Además da una **nota** (sólida, discutible, floja o engañosa), la **tesis**
+("quiere que creas que…"), la pregunta que la tumba (o cómo blindarla, si es
+nuestra) y manda a verificar las afirmaciones de hecho.
+
+Cuándo critica, para no gastar de más:
+- al **cambiar** de diapositiva, la que se cierra con todo lo dicho sobre ella;
+- si el presentador **se queda mucho** en una (45 s y unas 600 letras), da una
+  crítica parcial sin esperar el cambio (máximo 3 por diapositiva);
+- si **vuelven** a una ya vista, lo nuevo se suma a esa;
+- solo cuenta una pantalla **quieta** (igual en dos capturas seguidas): las
+  animaciones terminan de armarse y el mosaico de caras de la videollamada no
+  gasta llamadas. Si aun así ve solo caras, la marca y no la vuelve a criticar.
+
+Cada crítica es una sola llamada (imagen + texto). Todas las diapositivas quedan
+en el acta con su nota. Si tienes el archivo antes de la reunión, `revisar`
+(abajo) hace la revisión completa del deck y la crítica en vivo se encarga de
+cómo lo explican.
+
+### Nombre: cómo lo llamas en voz alta
+
+El nombre se cambia sin tocar código: `--nombre`, el campo `"nombre"` de la
+sesión o la variable `COPILOTO_NOMBRE`. Admite variantes separadas por coma,
+por si Whisper lo escribe distinto (`--nombre "Atenea,Atenia"`). También
+entiende *"Oye ⟨nombre⟩, …"* y tolera errores leves de la transcripción. Solo
+obedece a tu micrófono, nunca a la contraparte. Mientras eliges uno, responde a
+"copiloto". Conviene un nombre poco común y de 3 sílabas o más, para que no se
+active solo.
+
+### Tope de llamadas a la API
+
+Cada reunión tiene un **máximo de llamadas** a Claude (`--max-llamadas`, o el
+campo `"max_llamadas"` de la sesión; por defecto 150). Todo cuenta: análisis,
+diapositivas, cada paso de una verificación, tus preguntas y el acta.
+
+- El 10 % queda en **reserva** para ti: aunque se agote lo automático, tus
+  preguntas, las verificaciones que tú pides y el acta siguen funcionando.
+- Se modera solo: al 60 % verifica por su cuenta solo lo de prioridad alta; al
+  80 % analiza la mitad de seguido. Te avisa (⛽) al 50 %, al 80 % y en el tope.
+- `/presupuesto` muestra cuántas van. Al final imprime llamadas y tokens, para
+  calibrar el tope con datos reales.
 
 Otras entradas:
 
@@ -116,7 +172,7 @@ python -m copiloto reunion --sesion sesion.json --entrada archivo:transcripcion.
 
 En consola: `? pregunta` (le preguntas al copiloto), `/rol analista_financiero`
 (cambias de sombrero), `/pantalla captura.png` (le muestras lo que se comparte),
-`/fin`. En la reunión también puedes decir en voz alta *"Copiloto, ¿qué dice el
+`/fin`. En la reunión también puedes decir en voz alta *"⟨nombre⟩, ¿qué dice el
 pliego sobre las garantías?"*.
 
 Para recibir las alertas en el celular, configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`.
@@ -127,7 +183,7 @@ Es lo que más valor da en una negociación. Si la contraparte dice *"el contrat
 no se puede ejecutar"* o *"tocaría hacer 100 cambios"*, el copiloto:
 
 1. **Detecta la afirmación.** Lo hace solo, cuando la afirmación mueve la mesa, o
-   cuando tú dices *"Copiloto, verifica eso"* o escribes `/verifica`.
+   cuando tú dices *"⟨nombre⟩, verifica eso"* o escribes `/verifica`.
 2. **Sale a investigar en paralelo, sin frenar la reunión.** Usa herramientas:
    busca y **cuenta** en el contrato, lee la cláusula completa, consulta la
    memoria de Beta y SECOP, y busca la norma en **sitios oficiales**
@@ -154,7 +210,7 @@ prueba es peor que no decir nada.
 - Antes: `--instruccion "sé muy duro con todo lo de plazos"` (se puede repetir),
   o el campo `instrucciones` de la sesión.
 - En vivo: `/instruccion no aceptes la terminación sin alternativas`, o en voz
-  alta *"Copiloto, instrucción: …"*.
+  alta *"⟨nombre⟩, instrucción: …"*.
 - Mandan sobre el criterio del copiloto y llegan a cada análisis y a cada
   verificación.
 
@@ -286,6 +342,12 @@ licitaciones) es implementar una clase con `buscar(consulta) -> [Fragmento]`.
   hora; hay que medirlo en el piloto con `usage` en el registro.
 
 ## Estado y próximos pasos
+
+**Hecho (v0.5):** crítica de cada diapositiva cruzada con lo que se dice de
+ella (dice vs. muestra, datos sin soporte, omisiones, argumentos débiles, nota
+y tesis), solo pantallas quietas (el video de las caras no gasta), nombre
+configurable para hablarle, y tope de llamadas por reunión con reserva para ti.
+Hay 35 pruebas sin red.
 
 **Hecho (v0.4):** modo local (escucha el audio del PC y tu micrófono con
 Whisper local, mira la pantalla solo cuando cambia, sin bot ni Recall.ai) y

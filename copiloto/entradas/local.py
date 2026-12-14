@@ -4,8 +4,9 @@
            Al venir por canales distintos, el copiloto sabe quién habló
            ("Contraparte" o tú) sin que nadie se lo diga.
   Transcripción: Whisper LOCAL (faster-whisper). Sin API, sin internet, sin costo.
-  Ojos   : capturas de pantalla cada pocos segundos; sólo cuando la pantalla
-           CAMBIA (nueva diapositiva, otro documento) se le pasa a Claude.
+  Ojos   : capturas de pantalla cada pocos segundos (local, gratis). Cuando aparece
+           una pantalla nueva y quieta (otra diapositiva, otro documento), el motor
+           la critica junto con lo que se diga mientras está visible.
 
 Funciona igual con Meet, Teams, Zoom o una reunión presencial (sólo micrófono).
 Nadie ve un "bot" en la reunión. Por eso mismo: avisa que usas un asistente
@@ -159,11 +160,9 @@ def escuchar(canal: str, hablante: str, motor: Motor, transcriptor, filtro: Filt
 # --------------------------------------------------------------------------- #
 def cambio_de_pantalla(anterior, actual, umbral: float = 0.06) -> bool:
     """¿Cambió lo suficiente? Compara miniaturas en gris (0 = igual, 1 = opuesto)."""
-    import numpy as np
+    from ..pantallas import diferencia
 
-    if anterior is None:
-        return True
-    return float(np.mean(np.abs(actual.astype("float32") - anterior.astype("float32")))) / 255.0 >= umbral
+    return anterior is None or diferencia(anterior, actual) >= umbral
 
 
 def _miniatura(imagen):
@@ -181,20 +180,30 @@ def _capturar(monitor: int):
         return Image.frombytes("RGB", crudo.size, crudo.rgb)
 
 
-def mirar(motor: Motor, detener: threading.Event, cada_s: float = 10.0, monitor: int = 1,
+def mirar(motor: Motor, detener: threading.Event, cada_s: float = 5.0, monitor: int = 1,
           capturar=_capturar, max_lado: int = 1600) -> None:
-    """Cada `cada_s` segundos mira la pantalla; si cambió, Claude la lee."""
-    anterior = None
+    """Mira la pantalla cada `cada_s` segundos (gratis, es local).
+
+    Sólo le pasa al motor una pantalla NUEVA y QUIETA: tiene que verse igual en dos
+    capturas seguidas. Así las animaciones terminan de armarse antes de leerla y los
+    mosaicos de caras/video (que nunca se quedan quietos) no gastan llamadas.
+    El motor no llama a Claude al instante: critica la diapositiva junto con lo que
+    se diga mientras está visible.
+    """
+    previa = None       # captura anterior (para saber si está quieta)
+    entregada = None    # última pantalla que se le pasó al motor
     while not detener.is_set():
         try:
             imagen = capturar(monitor)
             mini = _miniatura(imagen)
-            if cambio_de_pantalla(anterior, mini):
-                anterior = mini
+            quieta = previa is not None and not cambio_de_pantalla(previa, mini)
+            previa = mini
+            if quieta and cambio_de_pantalla(entregada, mini):
+                entregada = mini
                 imagen.thumbnail((max_lado, max_lado))
                 buf = io.BytesIO()
-                imagen.save(buf, format="PNG")
-                motor.ver_pantalla(buf.getvalue(), "image/png")
+                imagen.convert("RGB").save(buf, format="JPEG", quality=85)
+                motor.ver_pantalla(buf.getvalue(), "image/jpeg", miniatura=mini)
         except Exception:
             log.exception("Fallo leyendo la pantalla; sigo escuchando.")
         detener.wait(cada_s)
@@ -204,7 +213,7 @@ def mirar(motor: Motor, detener: threading.Event, cada_s: float = 10.0, monitor:
 # Orquestación
 # --------------------------------------------------------------------------- #
 def iniciar(motor: Motor, modelo_whisper: str = "small", pantalla: bool = True,
-            cada_pantalla_s: float = 10.0, monitor: int = 1, microfono: bool = True,
+            cada_pantalla_s: float = 5.0, monitor: int = 1, microfono: bool = True,
             etiqueta_otros: str = "Contraparte") -> threading.Event:
     """Arranca oídos y ojos en segundo plano. Devuelve el evento para detenerlos."""
     detener = threading.Event()

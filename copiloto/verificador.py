@@ -30,7 +30,8 @@ ESQUEMA_EVIDENCIAS = {
     },
 }
 
-TIPOS_QUE_EXIGEN_EVIDENCIA = {"riesgo_legal", "contradiccion", "riesgo_financiero", "brecha_tecnica"}
+TIPOS_QUE_EXIGEN_EVIDENCIA = {"riesgo_legal", "contradiccion", "riesgo_financiero", "brecha_tecnica",
+                              "dice_vs_muestra", "dato_sin_soporte"}
 
 
 def _plano(texto: str) -> str:

@@ -57,7 +57,8 @@ AYUDA_CONSOLA = """Escribe lo que se dice como 'Nombre: texto' (o pega bloques).
   /verifica [texto] → ¿es cierto? investiga lo último que dijo la otra parte (o el texto)
   /instruccion <t>  → instrucción en vivo (ej. "sé duro con todo lo de plazos")
   /instrucciones    → ver instrucciones vigentes
-  /pantalla <ruta>  → el copiloto "ve" una captura de lo que se comparte
+  /pantalla <ruta>  → muestra una captura (se critica con lo que se diga mientras está)
+  /presupuesto      → cuántas llamadas a la API van
   /revisar <ruta>   → revisión crítica de una presentación (PDF/PPTX)
   /analizar         → fuerza un análisis ya
   /fin              → termina la reunión"""
@@ -76,6 +77,8 @@ def desde_consola(motor: Motor) -> None:
             break
         if linea == "/analizar":
             motor.disparar_analisis()
+        elif linea == "/presupuesto":
+            print(f"   {motor.presupuesto.resumen()}" if motor.presupuesto else "   Sin tope configurado.")
         elif linea.startswith("/rol"):
             try:
                 motor.cambiar_rol(linea.split(maxsplit=1)[1])
@@ -87,9 +90,9 @@ def desde_consola(motor: Motor) -> None:
             if resto:
                 p = parsear_linea(resto)
                 quien, texto = (p[1], p[2]) if p else ("(alguien)", resto)
-                motor.verificar_afirmacion(quien, texto)
+                motor.verificar_afirmacion(quien, texto, pedido=True)
             elif (ultima := motor._ultima_de_otro()) is not None:
-                motor.verificar_afirmacion(ultima.hablante, ultima.texto)
+                motor.verificar_afirmacion(ultima.hablante, ultima.texto, pedido=True)
             else:
                 print("   No hay nada que verificar todavía.")
         elif linea.startswith("/instrucciones"):
@@ -115,7 +118,10 @@ def desde_consola(motor: Motor) -> None:
             mime = "image/jpeg" if ruta.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
             motor.ver_pantalla(ruta.read_bytes(), mime)
         elif linea.startswith("?"):
-            motor.preguntar(linea[1:].strip())
+            try:
+                motor.preguntar(linea[1:].strip())
+            except Exception as exc:
+                print(f"   No pude responder: {exc}")
         else:
             p = parsear_linea(linea)
             quien, texto = (p[1], p[2]) if p else ("(sin nombre)", linea)

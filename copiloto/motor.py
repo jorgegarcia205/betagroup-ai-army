@@ -32,14 +32,20 @@ from difflib import SequenceMatcher
 
 from .llm import LLM, RespuestaRechazada
 from .memoria import Carpeta, Fragmento, Memoria
+from .pantallas import Pantallas
+from .presupuesto import PresupuestoAgotado, como
 from .roles import Rol
 from .sesion import Sesion
-from .verificador import ESQUEMA_EVIDENCIAS, verificar_alertas
+from .verificador import ESQUEMA_EVIDENCIAS, _plano, verificar_alertas
 
 log = logging.getLogger(__name__)
 
 TIPOS_ALERTA = ["riesgo_legal", "riesgo_financiero", "contradiccion", "brecha_tecnica",
-                "compromiso", "pregunta_sugerida", "dato", "oportunidad", "lectura_de_la_mesa"]
+                "compromiso", "pregunta_sugerida", "dato", "oportunidad", "lectura_de_la_mesa",
+                # de las pantallas compartidas (ver pantallas.py)
+                "dice_vs_muestra", "dato_sin_soporte", "omision", "argumento_debil"]
+
+LLAMADOS = {"oye", "hey", "ey", "oiga", "ok", "okay", "hola"}
 
 ESQUEMA_ANALISIS = {
     "type": "object",
@@ -129,7 +135,9 @@ REGLAS = """Reglas de trabajo (siempre):
     (qué busca la contraparte aunque no lo diga, qué teme, dónde está flexible), detecta
     cambios de postura y tácticas, y propón la jugada que más acerca a {propietario} a SU
     objetivo de la sesión. Da una lectura sólo cuando aparezca o cambie algo relevante,
-    citando la frase que lo revela (la cita viene de la transcripción)."""
+    citando la frase que lo revela (la cita viene de la transcripción).
+11. Lo que se muestra en pantalla lo critica otro análisis especializado (diapositiva +
+    lo que se dice de ella). Aquí céntrate en la conversación y no repitas esas alertas."""
 
 
 @dataclass
@@ -171,6 +179,12 @@ class Motor:
         self._en_investigacion: list[str] = []
         self._investigaciones: list[Future] = []
         self._pool_investigacion = ThreadPoolExecutor(max_workers=2)
+
+        self.nombres = [n.strip() for n in sesion.nombre.split(",") if n.strip()]
+        self.pantallas = Pantallas(self)
+        self.presupuesto = getattr(llm, "presupuesto", None)
+        if self.presupuesto is not None:
+            self.presupuesto.oyentes.append(self.avisar)
 
         self.documentos_clave = ""
         self.carpeta_documentos: Carpeta | None = None
@@ -228,12 +242,31 @@ class Motor:
         for s in self.salidas:
             getattr(s, "transcripcion", lambda _i: None)(intervencion)
 
-        texto = intervencion.texto.strip()
-        if self._es_propietario(intervencion.hablante) and texto.lower().startswith("copiloto"):
-            self._orden_de_voz(texto.split(" ", 1)[1].lstrip(",: ") if " " in texto else "")
-            return
+        if self._es_propietario(intervencion.hablante):
+            orden = self.orden_para_mi(intervencion.texto)
+            if orden is not None:
+                self._orden_de_voz(orden)
+                return
+        self.pantallas.narracion(intervencion)
         if self._toca_analizar():
             self.disparar_analisis()
+
+    def orden_para_mi(self, texto: str) -> str | None:
+        """Si la frase empieza llamando al asistente por su nombre, devuelve la orden.
+
+        Tolera "Oye <nombre>, ..." y errores de la transcripción ("Atenea" → "Atenia").
+        """
+        palabras = texto.strip().split()
+        inicio = 1 if len(palabras) > 1 and _plano(palabras[0]) in LLAMADOS else 0
+        for nombre in self.nombres:
+            n = len(nombre.split())
+            dicho = _plano(" ".join(palabras[inicio:inicio + n]))
+            buscado = _plano(nombre)
+            if not dicho or not buscado:
+                continue
+            if dicho == buscado or (len(buscado) > 4 and SequenceMatcher(None, dicho, buscado).ratio() >= 0.8):
+                return " ".join(palabras[inicio + n:]).lstrip(",:;. ")
+        return None
 
     def _orden_de_voz(self, orden: str) -> None:
         """'Copiloto, verifica eso' · 'Copiloto, instrucción: ...' · 'Copiloto, ¿...?'"""
@@ -245,11 +278,13 @@ class Motor:
                 resto = re.sub(r"^(verifica|revisa si|comprueba)( (eso|esto|lo que dijo [^,:]+))?[:,]?\s*",
                                "", orden, flags=re.I).strip(" .,:;¿?¡!")
                 if len(resto) >= 4:
-                    self.verificar_afirmacion(self.sesion.propietario, resto)
+                    self.verificar_afirmacion(self.sesion.propietario, resto, pedido=True)
                 elif (ultima := self._ultima_de_otro()) is not None:
-                    self.verificar_afirmacion(ultima.hablante, ultima.texto)
+                    self.verificar_afirmacion(ultima.hablante, ultima.texto, pedido=True)
             elif orden:
                 self.preguntar(orden)
+        except PresupuestoAgotado:
+            pass  # ya se avisó
         except Exception:
             log.exception("No se pudo atender la orden; la reunión sigue.")
 
@@ -263,7 +298,10 @@ class Motor:
     def _toca_analizar(self) -> bool:
         nuevo = sum(len(i.texto) for i in self.transcripcion[self._indice_analizado:])
         paso = self.transcripcion[-1].t - (self._t_ultimo_analisis or 0.0)
-        return nuevo >= self.min_caracteres and (paso >= self.cada_segundos or nuevo >= 4 * self.min_caracteres)
+        cada = self.cada_segundos
+        if self.presupuesto is not None and self.presupuesto.fraccion() >= 0.8:
+            cada *= 2   # queda poco presupuesto: analiza la mitad de seguido
+        return nuevo >= self.min_caracteres and (paso >= cada or nuevo >= 4 * self.min_caracteres)
 
     def disparar_analisis(self) -> None:
         if self._analizando.is_set():
@@ -276,7 +314,10 @@ class Motor:
 
     def _analizar_seguro(self) -> None:
         try:
-            self.analizar()
+            with como("analisis"):
+                self.analizar()
+        except PresupuestoAgotado:
+            log.info("Sin presupuesto para analizar este tramo.")
         except RespuestaRechazada as exc:
             log.warning("Análisis rechazado por el modelo: %s", exc)
         except Exception:
@@ -304,6 +345,7 @@ class Motor:
             f"## Alertas ya dadas\n{self._alertas_previas()}\n\n"
             f"## Afirmaciones ya verificadas o en verificación\n{self._afirmaciones_previas()}\n\n"
             f"## Memoria de BetaGroup relevante a este tramo\n{self._bloque_memoria(fragmentos)}\n\n"
+            f"{self._bloque_pantalla()}"
             f"## Conversación reciente (contexto)\n{ventana}\n\n"
             f"## Tramo NUEVO a analizar\n{nuevo}"
         )
@@ -315,20 +357,35 @@ class Motor:
                                     corpus_exacto=f"{self.documentos_clave}\n{ventana}\n"
                                                   + "\n".join(f.texto for f in fragmentos),
                                     corpus_difuso=[f.texto for f in fragmentos] + [ventana])
-        nuevas = [a for a in alertas if not self._repetida(a)]
+        return self.publicar(alertas, datos.get("apuntes", []), datos.get("afirmaciones_a_verificar", []))
+
+    def publicar(self, alertas: list[dict], apuntes: list[str], afirmaciones: list[dict]) -> list[dict]:
+        """Entrega alertas y apuntes nuevos, y manda a verificar lo que importa."""
+        with self._lock:
+            nuevas = [a for a in alertas if not self._repetida(a)]
+            for a in nuevas:
+                a["t"] = time.time()
+                self.alertas.append(a)
         for a in nuevas:
-            a["t"] = time.time()
-            self.alertas.append(a)
             for s in self.salidas:
                 s.alerta(a)
-        for apunte in datos.get("apuntes", []):
+        for apunte in apuntes:
             self.apuntes.append(apunte)
             for s in self.salidas:
                 getattr(s, "apunte", lambda _x: None)(apunte)
-        for af in datos.get("afirmaciones_a_verificar", []):
-            if af["prioridad"] in ("alta", "media") and not self._es_propietario(af["quien"]):
+        # Con poco presupuesto, sólo se verifica por cuenta propia lo de prioridad alta.
+        prioridades = ("alta",) if self.presupuesto and self.presupuesto.fraccion() >= 0.6 else ("alta", "media")
+        for af in afirmaciones:
+            if af["prioridad"] in prioridades and not self._es_propietario(af["quien"]):
                 self.verificar_afirmacion(af["quien"], af["afirmacion"])
         return nuevas
+
+    def _bloque_pantalla(self) -> str:
+        p = self.pantallas.actual
+        if p is None or p.sin_contenido():
+            return ""
+        return (f"## En pantalla ahora (pantalla {p.n})\n"
+                f"{p.que_muestra or '(aún sin leer; la crítica de la pantalla llega aparte)'}\n\n")
 
     def _repetida(self, alerta: dict) -> bool:
         titulo = alerta["titulo"].lower()
@@ -361,16 +418,11 @@ class Motor:
     # ------------------------------------------------------------------ #
     # Ver: lo que se comparte en pantalla
     # ------------------------------------------------------------------ #
-    def ver_pantalla(self, imagen: bytes, tipo_mime: str = "image/png") -> str:
-        """Transcribe lo que se comparte en pantalla y lo mete a la conversación,
-        para que el análisis lo cruce con lo dicho y con la memoria."""
-        descripcion = self.llm.describir_imagen(
-            imagen=imagen, tipo_mime=tipo_mime,
-            instruccion=("Esto se está compartiendo en pantalla en una reunión de BetaGroup. "
-                         "Transcribe textualmente lo importante (títulos, cifras, fechas, "
-                         "cláusulas, tablas) y en una línea di qué es. Sin opiniones."))
-        self.recibir(Intervencion("Pantalla compartida", descripcion))
-        return descripcion
+    def ver_pantalla(self, imagen: bytes, tipo_mime: str = "image/png", t: float | None = None,
+                     miniatura=None):
+        """Cambió lo que se comparte. No gasta nada todavía: la diapositiva se critica
+        junto con lo que se diga de ella (ver pantallas.py)."""
+        return self.pantallas.nueva(imagen, tipo_mime, t, miniatura)
 
     # ------------------------------------------------------------------ #
     # Cambio de sombrero en plena reunión
@@ -383,6 +435,7 @@ class Motor:
 
     def terminar(self) -> None:
         """Analiza lo que quedó pendiente y espera las verificaciones en curso."""
+        self.pantallas.terminar()
         while self._analizando.is_set():
             time.sleep(0.2)
         if self._indice_analizado < len(self.transcripcion):
@@ -416,8 +469,10 @@ class Motor:
     def _afirmaciones_previas(self) -> str:
         return "\n".join(f"- {a}" for a in self._en_investigacion[-25:]) or "(ninguna)"
 
-    def verificar_afirmacion(self, quien: str, afirmacion: str) -> Future | None:
-        """Lanza una investigación (en paralelo con la reunión) y avisa cuando hay veredicto."""
+    def verificar_afirmacion(self, quien: str, afirmacion: str, pedido: bool = False) -> Future | None:
+        """Lanza una investigación (en paralelo con la reunión) y avisa cuando hay veredicto.
+
+        `pedido=True` cuando la pide el dueño: puede usar la reserva del presupuesto."""
         from .investigador import misma_afirmacion
 
         if self.investigador is None:
@@ -428,18 +483,23 @@ class Motor:
             self._en_investigacion.append(afirmacion)
         for s in self.salidas:
             getattr(s, "investigando", lambda _q, _a: None)(quien, afirmacion)
+        tipo = "pedido" if pedido else "investigacion"
         if self.en_segundo_plano:
-            futuro = self._pool_investigacion.submit(self._investigar, quien, afirmacion)
+            futuro = self._pool_investigacion.submit(self._investigar, quien, afirmacion, tipo)
         else:
             futuro = Future()
-            futuro.set_result(self._investigar(quien, afirmacion))
+            futuro.set_result(self._investigar(quien, afirmacion, tipo))
         self._investigaciones.append(futuro)
         return futuro
 
-    def _investigar(self, quien: str, afirmacion: str) -> dict | None:
+    def _investigar(self, quien: str, afirmacion: str, tipo: str = "investigacion") -> dict | None:
         try:
-            v = self.investigador.investigar(quien, afirmacion, self.contexto_estable(),
-                                             self._ventana(), self.instrucciones)
+            with como(tipo):
+                v = self.investigador.investigar(quien, afirmacion, self.contexto_estable(),
+                                                 self._ventana(), self.instrucciones)
+        except PresupuestoAgotado:
+            log.info("Sin presupuesto para verificar «%s».", afirmacion)
+            return None
         except Exception:
             log.exception("La verificación de «%s» falló; la reunión sigue.", afirmacion)
             return None
@@ -448,3 +508,10 @@ class Motor:
         for s in self.salidas:
             getattr(s, "veredicto", lambda _v: None)(v)
         return v
+
+    # ------------------------------------------------------------------ #
+    # Avisos del sistema (presupuesto, etc.)
+    # ------------------------------------------------------------------ #
+    def avisar(self, mensaje: str) -> None:
+        for s in self.salidas:
+            getattr(s, "aviso", lambda _m: None)(mensaje)

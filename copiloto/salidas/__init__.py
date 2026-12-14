@@ -14,7 +14,9 @@ from pathlib import Path
 
 ICONOS = {"riesgo_legal": "⚖️", "riesgo_financiero": "💰", "contradiccion": "⚠️",
           "brecha_tecnica": "🛠️", "compromiso": "📌", "pregunta_sugerida": "❓",
-          "dato": "📎", "oportunidad": "🎯", "lectura_de_la_mesa": "🧠"}
+          "dato": "📎", "oportunidad": "🎯", "lectura_de_la_mesa": "🧠",
+          "dice_vs_muestra": "🔀", "dato_sin_soporte": "🧮", "omision": "🕳️", "argumento_debil": "🪶"}
+NOTA = {"solida": "SÓLIDA", "discutible": "DISCUTIBLE", "floja": "FLOJA", "enganosa": "ENGAÑOSA"}
 COLOR = {"alta": "\033[1;31m", "media": "\033[1;33m", "baja": "\033[2m"}
 FIN = "\033[0m"
 
@@ -54,6 +56,16 @@ def formatear_veredicto(v: dict) -> str:
     return "\n".join(lineas)
 
 
+def formatear_pantalla(p: dict) -> str:
+    cabeza = f"🖥️ Pantalla {p['n']}" + (" (va en curso)" if p.get("parcial") else "")
+    if p.get("nota") in NOTA:
+        cabeza += f" · {NOTA[p['nota']]}"
+    lineas = [cabeza]
+    if p.get("tesis"):
+        lineas.append(f"   Quiere que creas: {p['tesis']}")
+    return "\n".join(lineas)
+
+
 class Consola:
     def __init__(self, mostrar_transcripcion: bool = True, color: bool = True):
         self.mostrar_transcripcion = mostrar_transcripcion
@@ -77,6 +89,12 @@ class Consola:
 
     def instruccion(self, texto: str) -> None:
         print(f"   🧭 Instrucción registrada: {texto}", flush=True)
+
+    def pantalla(self, p: dict) -> None:
+        print("\n" + formatear_pantalla(p), flush=True)
+
+    def aviso(self, mensaje: str) -> None:
+        print(f"   ⛽ {mensaje}", flush=True)
 
     def respuesta(self, pregunta: str, datos: dict) -> None:
         print(f"\n🤖 {pregunta}\n   {datos['respuesta']}", flush=True)
@@ -114,6 +132,13 @@ class Telegram:
     def veredicto(self, v: dict) -> None:
         self._enviar(formatear_veredicto(v))
 
+    def pantalla(self, p: dict) -> None:
+        if p.get("nota") in ("floja", "enganosa"):
+            self._enviar(formatear_pantalla(p))
+
+    def aviso(self, mensaje: str) -> None:
+        self._enviar(f"⛽ {mensaje}")
+
 
 class RegistroJSONL:
     def __init__(self, ruta: str | Path):
@@ -141,3 +166,9 @@ class RegistroJSONL:
 
     def instruccion(self, texto: str) -> None:
         self._escribir("instruccion", texto)
+
+    def pantalla(self, p: dict) -> None:
+        self._escribir("pantalla", p)
+
+    def aviso(self, mensaje: str) -> None:
+        self._escribir("aviso", mensaje)
