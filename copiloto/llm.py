@@ -28,7 +28,7 @@ class RespuestaRechazada(RuntimeError):
 
 
 class LLM(Protocol):
-    def json(self, *, sistema: str, contexto_estable: str, mensaje: str,
+    def json(self, *, sistema: str, contexto_estable: str, mensaje: "str | list[dict]",
              esquema: dict, esfuerzo: str = "low", max_tokens: int = 4000) -> dict: ...
 
     def describir_imagen(self, *, imagen: bytes, tipo_mime: str, instruccion: str) -> str: ...
@@ -42,8 +42,9 @@ class ClienteClaude:
         self.cliente = anthropic.Anthropic()
         self.modelo = modelo
 
-    def json(self, *, sistema: str, contexto_estable: str, mensaje: str,
+    def json(self, *, sistema: str, contexto_estable: str, mensaje: "str | list[dict]",
              esquema: dict, esfuerzo: str = "low", max_tokens: int = 4000) -> dict:
+        """`mensaje` puede ser texto o bloques de contenido (PDF, imágenes + texto)."""
         bloques_sistema: list[dict[str, Any]] = [{"type": "text", "text": sistema}]
         if contexto_estable:
             # Bloque estable (rol + documentos clave de la sesión) → se cachea.

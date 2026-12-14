@@ -55,6 +55,7 @@ AYUDA_CONSOLA = """Escribe lo que se dice como 'Nombre: texto' (o pega bloques).
   ? pregunta        → pregúntale al copiloto
   /rol <id>         → cambia de sombrero (ej. /rol analista_financiero)
   /pantalla <ruta>  → el copiloto "ve" una captura de lo que se comparte
+  /revisar <ruta>   → revisión crítica de una presentación (PDF/PPTX)
   /analizar         → fuerza un análisis ya
   /fin              → termina la reunión"""
 
@@ -78,6 +79,17 @@ def desde_consola(motor: Motor) -> None:
                 print(f"   Rol actual: {motor.rol.nombre}")
             except (IndexError, KeyError) as exc:
                 print(f"   {exc}")
+        elif linea.startswith("/revisar"):
+            from .. import revisor
+
+            ruta = Path(linea.split(maxsplit=1)[1]).expanduser() if " " in linea else None
+            if not ruta or not ruta.exists():
+                print("   Uso: /revisar ruta/a/presentacion.pdf")
+                continue
+            print("   Revisando la presentación…")
+            datos = revisor.revisar([ruta], motor.llm, motor.roles["critico_presentaciones"],
+                                    motor.sesion, motor.memoria)
+            print(revisor.revision_markdown(datos, ruta.name))
         elif linea.startswith("/pantalla"):
             ruta = Path(linea.split(maxsplit=1)[1]).expanduser() if " " in linea else None
             if not ruta or not ruta.exists():

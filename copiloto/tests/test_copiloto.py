@@ -62,6 +62,19 @@ class LLMFalso:
                                                  "fundamento": "Pliego 4.1"}],
                     "misiones_sugeridas": [{"agent_type": "rues_verifier", "descripcion": "Verificar socio",
                                             "parametros": "NIT 900000000"}]}
+        if "veredicto" in props:
+            return {"veredicto": "No está alineada con el criterio de experiencia.", "calificacion": 5,
+                    "alineacion_con_objetivo": "Parcial.", "alineacion_con_documentos": "Omite el UNSPSC.",
+                    "problemas_criticos": [
+                        {"diapositiva": 3, "problema": "Garantía mal citada", "por_que_importa": "Rechazo",
+                         "como_arreglarlo": "Poner 10%", "evidencias": [
+                             {"fuente": "documentos", "ubicacion": "pliego §4.1", "cita_textual": CITA_REAL},
+                             {"fuente": "documentos", "ubicacion": "pliego §9", "cita_textual": CITA_INVENTADA}]}],
+                    "por_diapositiva": [{"diapositiva": 1, "titulo": "Portada", "que_falla": "Sin mensaje",
+                                         "sugerencia": "Decir qué se pide"}],
+                    "afirmaciones_sin_soporte": [{"diapositiva": 2, "afirmacion": "Líderes del sector",
+                                                  "riesgo": "Sin evidencia"}],
+                    "preguntas_dificiles": ["¿Qué contratos acreditan?"], "top_cambios": ["Corregir garantía"]}
         if "tema" in props:
             return {"tema": "Reunión DPS", "rol": "rol_que_no_existe", "objetivo": "x",
                     "fuentes": ["secop", "fuente_inventada"], "puntos_a_vigilar": ["plazos"],
@@ -243,3 +256,57 @@ def test_preparar_sesion_filtra_roles_y_fuentes_desconocidos():
     s = preparar_desde_instruccion("reunión con DPS, actúa como abogado", LLMFalso(),
                                    cargar_roles(), catalogo)
     assert s.rol == "asistente_general" and s.fuentes == ["secop"]
+
+
+# ------------------------------------------------------------- revisor ----
+def test_revision_de_presentacion_filtra_citas_inventadas(tmp_path):
+    from copiloto import revisor
+
+    imagen = tmp_path / "diapositiva.png"
+    imagen.write_bytes(b"\x89PNG\r\n")
+    llm = LLMFalso()
+    sesion = Sesion(tema="Propuesta", rol="critico_presentaciones", objetivo="Ganar puntaje",
+                    documentos=str(EJ / "documentos"))
+    datos = revisor.revisar([imagen], llm, cargar_roles()["critico_presentaciones"], sesion,
+                            Memoria([Carpeta("memoria_demo", EJ / "memoria_beta")]))
+    bloques = llm.llamadas[0]["mensaje"]
+    assert bloques[0]["type"] == "image" and bloques[-1]["type"] == "text"
+    assert "PLIEGO DE CONDICIONES" in llm.llamadas[0]["contexto"]
+    problema = datos["problemas_criticos"][0]
+    assert len(problema["evidencias"]) == 1 and problema["citas_descartadas"] == 1
+    md = revisor.revision_markdown(datos, "propuesta.pdf")
+    assert "Calificación: 5/10" in md and "descartada" in md
+
+
+def test_revisor_rechaza_formato_desconocido(tmp_path):
+    from copiloto import revisor
+
+    f = tmp_path / "notas.xyz"
+    f.write_text("x")
+    with pytest.raises(ValueError):
+        revisor.bloques_de_presentacion([f])
+
+
+# ----------------------------------------------------------------- voz ----
+def test_frase_de_voz_es_corta_y_util():
+    from copiloto.salidas.voz import frase_de_alerta
+
+    frase = frase_de_alerta({"titulo": "Garantía: 5% dicho vs 10% en pliego.",
+                             "sugerencia_para_decir": "¿Lo confirman por adenda?"})
+    assert frase == "Garantía: 5% dicho vs 10% en pliego. Puedes decir: ¿Lo confirman por adenda?"
+
+
+# ----------------------------------------------------------------- MCP ----
+def test_servidor_mcp_expone_herramientas_y_busca():
+    import asyncio
+
+    from copiloto import servidor_mcp
+
+    async def probar():
+        nombres = {t.name for t in await servidor_mcp.servidor.list_tools()}
+        assert {"buscar_en_memoria", "revisar_presentacion", "analizar_reunion"} <= nombres
+
+    asyncio.run(probar())
+    res = servidor_mcp.buscar_en_memoria("compromiso verbal adenda", fuentes=["memoria_demo"])
+    assert res and res[0]["fuente"] == "memoria_demo"
+    assert "talento" not in servidor_mcp._fuentes_por_defecto()

@@ -8,6 +8,8 @@
     python -m copiloto reunion --sesion sesion.json --entrada archivo:transcripcion.txt
     python -m copiloto reunion --sesion sesion.json --entrada recall:https://meet.google.com/abc-defg-hij \
         --url-publica https://xxxx.ngrok.app
+    python -m copiloto revisar presentacion.pdf --objetivo "Ganar el aval del comité" \
+        --documentos ruta/al/proceso --fuentes memoria_beta,secop
     python -m copiloto demo
 """
 from __future__ import annotations
@@ -19,7 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import cierre, entradas
+from . import cierre, entradas, revisor
 from .llm import ClienteClaude
 from .memoria import DIR_COPILOTO, Memoria, cargar_catalogo
 from .motor import Motor
@@ -48,13 +50,18 @@ def cmd_preparar(a) -> None:
 
 
 def correr_reunion(sesion: Sesion, entrada: str, directorio: Path, velocidad: float = 0.0,
-                   url_publica: str = "", puerto: int = 8787, hacer_cierre: bool = True) -> None:
+                   url_publica: str = "", puerto: int = 8787, hacer_cierre: bool = True,
+                   voz: bool = False) -> None:
     llm = ClienteClaude()
     roles = cargar_roles()
     if sesion.rol not in roles:
         sys.exit(f"Rol '{sesion.rol}' no existe. Usa: {', '.join(roles)}")
     memoria = Memoria.desde_catalogo(sesion.fuentes)
     salidas = [Consola(), Telegram(), RegistroJSONL(directorio / "registro.jsonl")]
+    if voz:
+        from .salidas.voz import Voz
+
+        salidas.append(Voz(directorio_audios=directorio / "voz"))
     motor = Motor(sesion, roles, memoria, llm, salidas,
                   en_segundo_plano=not entrada.startswith("archivo:"))
 
@@ -98,7 +105,27 @@ def cmd_reunion(a) -> None:
     sesion = Sesion.cargar(a.sesion)
     directorio = Path(a.registro or f"reuniones/{datetime.now():%Y%m%d-%H%M}")
     correr_reunion(sesion, a.entrada, directorio, a.velocidad, a.url_publica, a.puerto,
-                   not a.sin_cierre)
+                   not a.sin_cierre, a.voz)
+
+
+def cmd_revisar(a) -> None:
+    roles = cargar_roles()
+    if a.sesion:
+        sesion = Sesion.cargar(a.sesion)
+    else:
+        sesion = Sesion(tema=a.tema or Path(a.archivos[0]).stem, rol="critico_presentaciones",
+                        objetivo=a.objetivo or "", fuentes=[f for f in a.fuentes.split(",") if f])
+    if a.documentos:
+        sesion.documentos = a.documentos
+    memoria = Memoria.desde_catalogo(sesion.fuentes)
+    print(f"Revisando {', '.join(a.archivos)} (esto toma 1-3 minutos)…")
+    datos = revisor.revisar(a.archivos, ClienteClaude(), roles["critico_presentaciones"], sesion, memoria)
+    md = revisor.revision_markdown(datos, Path(a.archivos[0]).name)
+    salida = Path(a.salida or f"reuniones/revision-{Path(a.archivos[0]).stem}.md")
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    salida.write_text(md, encoding="utf-8")
+    print(md)
+    print(f"Guardado en {salida}")
 
 
 def cmd_demo(a) -> None:
@@ -106,7 +133,7 @@ def cmd_demo(a) -> None:
     sesion = Sesion.cargar(ej / "sesion_demo.json")
     sesion.documentos = str(ej / "documentos")
     correr_reunion(sesion, f"archivo:{ej / 'transcripcion_demo.txt'}",
-                   Path(a.registro or "reuniones/demo"), a.velocidad)
+                   Path(a.registro or "reuniones/demo"), a.velocidad, voz=a.voz)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -131,11 +158,23 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("--puerto", type=int, default=8787)
     pr.add_argument("--registro", help="carpeta para registro, acta y misiones")
     pr.add_argument("--sin-cierre", action="store_true")
+    pr.add_argument("--voz", action="store_true", help="alertas altas al oído con ElevenLabs")
     pr.set_defaults(f=cmd_reunion)
+
+    pv = sub.add_parser("revisar", help="revisión crítica de una presentación (PDF, PPTX o imágenes)")
+    pv.add_argument("archivos", nargs="+")
+    pv.add_argument("--sesion", help="usar el objetivo/documentos/fuentes de una sesión")
+    pv.add_argument("--tema")
+    pv.add_argument("--objetivo", help="qué tiene que lograr la presentación")
+    pv.add_argument("--documentos", help="pliego/criterios contra los que se revisa")
+    pv.add_argument("--fuentes", default="", help="fuentes de memoria separadas por coma")
+    pv.add_argument("--salida")
+    pv.set_defaults(f=cmd_revisar)
 
     pd = sub.add_parser("demo", help="reunión de ejemplo (ficticia) con el rol de abogado")
     pd.add_argument("--velocidad", type=float, default=0.0)
     pd.add_argument("--registro")
+    pd.add_argument("--voz", action="store_true")
     pd.set_defaults(f=cmd_demo)
 
     a = p.parse_args(argv)

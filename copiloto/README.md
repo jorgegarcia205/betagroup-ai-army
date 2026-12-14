@@ -83,6 +83,88 @@ pliego sobre las garantías?"*.
 
 Para recibir las alertas en el celular, configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`.
 
+## Revisar presentaciones (crítico, para llegar alineados)
+
+```bash
+python -m copiloto revisar propuesta.pdf --objetivo "Que el comité apruebe la alianza" \
+  --documentos ~/procesos/EJ-CM-014/ --fuentes memoria_beta,secop
+```
+
+Claude **ve** cada diapositiva como imagen, con gráficos y tablas, y no solo su
+texto. La contrasta con el objetivo, el pliego o los criterios de puntaje y la
+memoria de Beta. El informe trae:
+
+- calificación de 1 a 10 y veredicto;
+- alineación con el objetivo y con los documentos;
+- los cambios que más importan;
+- problemas críticos con la diapositiva y cómo arreglarlos (y su cita);
+- afirmaciones que un evaluador puede desmontar;
+- tabla diapositiva por diapositiva;
+- las preguntas difíciles que van a hacer.
+
+Formatos: PDF (recomendado), PPTX (se convierte con LibreOffice si está
+instalado) y capturas PNG o JPG. En plena reunión: `/revisar archivo.pdf`, o
+`/rol critico_presentaciones` y `/pantalla captura.png` diapositiva a diapositiva.
+
+## Usarlo desde Claude (servidor MCP)
+
+El copiloto se expone como **servidor MCP**, que es la forma estándar de
+conectar herramientas a Claude. Desde el chat puedes pedir *"busca en la memoria
+de Beta..."*, *"revisa esta presentación..."* o *"analiza esta transcripción
+como abogado y dame el acta"*.
+
+| Herramienta | Qué hace |
+|---|---|
+| `buscar_en_memoria` | Fragmentos con cita de las fuentes elegidas (por defecto, ninguna con datos personales). |
+| `revisar_presentacion` | Informe crítico de un PDF, PPTX o imagen. |
+| `analizar_reunion` | Transcripción → alertas con cita verificada + acta + misiones. |
+| `preparar_sesion` | Instrucción → sesión (tema, rol, fuentes, puntos a vigilar). |
+| `roles_disponibles`, `fuentes_disponibles` | Catálogo. |
+
+**Claude Code** (en tu computador):
+```bash
+claude mcp add copiloto-betagroup -e PYTHONPATH=/ruta/al/repo -e ANTHROPIC_API_KEY=... \
+  -- python3 -m copiloto.servidor_mcp
+```
+
+**Claude Desktop** (`claude_desktop_config.json`):
+```json
+{"mcpServers": {"copiloto-betagroup": {
+  "command": "python3", "args": ["-m", "copiloto.servidor_mcp"],
+  "env": {"PYTHONPATH": "/ruta/al/repo", "ANTHROPIC_API_KEY": "..."}}}}
+```
+
+**claude.ai, web y celular** (conector personalizado): despliega el servidor,
+por ejemplo en Railway como el resto del Army:
+```bash
+COPILOTO_MCP_TOKEN=$(python3 -c "import secrets;print(secrets.token_urlsafe(32))") \
+  python -m copiloto.servidor_mcp --http          # escucha en $PORT
+```
+Luego, en claude.ai → Configuración → Conectores → *Agregar conector
+personalizado*, usa la URL `https://<tu-dominio>/mcp/<COPILOTO_MCP_TOKEN>`.
+Sin un token de 24 caracteres o más el servidor no arranca. El token en la URL
+es una protección mínima; para venderlo a clientes hay que pasar a OAuth.
+
+> Los conectores de claude.ai también están disponibles en la app del celular,
+> así que con el modo de voz de la app deberías poder **hablarle** y que consulte
+> la memoria de Beta. Hay que confirmar en tu plan que el modo de voz use los
+> conectores. Si funciona, es la forma más rápida de tener "voz contigo" sin
+> construir nada más.
+
+## Voz (ElevenLabs)
+
+```bash
+python -m copiloto reunion --sesion sesion.json --entrada consola --voz
+```
+
+Las alertas de prioridad **alta** y las respuestas a tus preguntas se te dicen
+**al oído** con una voz de ElevenLabs. Son frases cortas: el título de la
+alerta y la frase sugerida. No habla en la reunión. Configura
+`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` (elige una voz colombiana o latina
+en la Voice Library) y `ELEVENLABS_MODEL`: `eleven_flash_v2_5` para lo más
+rápido en vivo, `eleven_v3` para lo más expresivo. Los audios quedan en
+`reuniones/<fecha>/voz/`.
+
 ## Conectar la memoria de BetaGroup
 
 `fuentes.json` es el catálogo. Tipos disponibles:
@@ -124,6 +206,9 @@ licitaciones) es implementar una clase con `buscar(consulta) -> [Fragmento]`.
 
 ## Estado y próximos pasos
 
+**Hecho (v0.2):** revisión crítica de presentaciones, servidor MCP (local y
+remoto con token) y voz al oído con ElevenLabs. Hay 20 pruebas sin red.
+
 **Hecho (v0.1):** roles, sesión desde lenguaje natural, memoria conectable
 (carpetas, Supabase y SECOP), motor en vivo con preguntas directas, cambio de
 rol y lectura de pantalla, verificador de citas, consola, Telegram, registro,
@@ -140,5 +225,6 @@ cierre con acta y misiones, y bot de Recall.ai. Hay 16 pruebas sin red
 4. Medir en 10 reuniones internas: alertas útiles frente a ruido, latencia y
    costo. Esa es la evidencia para venderlo.
 5. Panel web en vivo (Lovable) en lugar de la consola.
-6. Captura automática de pantalla desde Recall.ai y, más adelante, voz (que el
-   copiloto hable sólo cuando se le pregunte).
+6. Captura automática de pantalla desde Recall.ai; que el copiloto hable en la
+   reunión sólo cuando se le pregunte (salida de audio del bot).
+7. OAuth en el servidor MCP remoto (requisito para venderlo a clientes).
